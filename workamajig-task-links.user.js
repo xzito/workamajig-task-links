@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.100.0';
+  const VERSION = '0.100.1';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -5429,6 +5429,30 @@
     });
   }
 
+  // ---------- Page headers: stop a long subtitle from cropping the title ----------
+  // Workamajig gives every page header a fixed 90px row. When the subtitle under the title wraps to a second line, the
+  // title (h1) is squeezed and its top gets cut off. Where we see a clipped title we let that header grow instead.
+  // Only touches pages with the standard two-row layout (90px header + body). Display-only.
+  function ensureHfitStyle() {
+    if (document.getElementById('uxa-hfit-style')) return;
+    const st = document.createElement('style'); st.id = 'uxa-hfit-style';
+    st.textContent = 'page[data-uxa-hfit]{grid-template-rows:auto minmax(0,1fr) !important}' +
+      'page[data-uxa-hfit]>header{height:auto !important;min-height:90px}' +
+      'page[data-uxa-hfit]>header>div.vbox{height:auto !important;overflow:visible !important;padding-bottom:6px}' +
+      'page[data-uxa-hfit]>header h1{flex:none !important;height:auto !important;overflow:visible !important}';
+    document.head.appendChild(st);
+  }
+  function headerFitTick() {
+    document.querySelectorAll('page.open:not([data-uxa-hfit]) > header h1').forEach(h1 => {
+      if (h1.scrollHeight - h1.clientHeight < 3) return;
+      const pg = h1.closest('page');
+      const rows = getComputedStyle(pg).gridTemplateRows.split(' ');
+      if (rows.length !== 2 || rows[0] !== '90px') return;
+      ensureHfitStyle();
+      pg.setAttribute('data-uxa-hfit', '1');
+    });
+  }
+
   // ---------- Conversation screen: link the task, and the places the thread belongs to ----------
   // The native thread screen (projects.diary.thread) prints "Task 1.7 - Name" as plain text. We turn the task name into
   // a link to its assignment (yours if you have one, otherwise the first; the schedule row when nobody is assigned) and
@@ -5544,6 +5568,7 @@
     resourceScheduleTick();
     threadLinksTick();
     panelExpandTick();
+    headerFitTick();
   }
   function start() {
     if (window.__uxaT) return; // another instance is already handling this page; don't double-run
