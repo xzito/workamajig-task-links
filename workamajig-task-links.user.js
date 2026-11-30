@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.101.0';
+  const VERSION = '0.102.0';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -4498,6 +4498,8 @@
   const creativeBoardShowing = () => { const tb = document.querySelector('taskboard'); return !!tb && tb.offsetParent !== null; };
   const CREATIVE_LS = 'uxa.todayProj';
   let creativeLoaded = false;
+  let creativeWrote = '';        // list layout: the project number WE put in Workamajig's Tasks search ('' = nothing of ours there)
+  let creativeListCache = null;  // list layout: { counts, projects } captured while the search was empty
   function creativeCounts() {
     const board = creativeBoardShowing(), n = new Map();
     document.querySelectorAll('.ac-card').forEach(card => {
@@ -4593,7 +4595,7 @@
       + '.uxa-pf-search::placeholder{color:#9aa}'
       + '.uxa-projfilter select.uxa-pf-on{border-color:#7ab51d;background-color:#eef6e6;color:#3f6d12;font-weight:600}'
       // In the board layout the Tasks search row is hidden, so the filter sits in the top toolbar instead.
-      + 'menu.toolbar > .uxa-projfilter{margin:0 0 0 14px;flex:none;flex-wrap:nowrap}menu.toolbar > .uxa-projfilter .uxa-pf-search{width:170px}menu.toolbar > .uxa-projfilter select{max-width:260px}'
+      + '.uxa-projfilter.uxa-pf-list .uxa-pf-search,.uxa-projfilter.uxa-pf-list .uxa-pf-due{display:none}menu.toolbar > .uxa-projfilter{margin:0 0 0 14px;flex:none;flex-wrap:nowrap}menu.toolbar > .uxa-projfilter .uxa-pf-search{width:170px}menu.toolbar > .uxa-projfilter select{max-width:260px}'
       // "Due this week" is a toggle pill so its on/off state is obvious; the real checkbox is hidden but drives :checked.
       + '.uxa-pf-due{display:inline-flex;align-items:center;gap:6px;cursor:pointer;user-select:none;font:inherit;font-size:13px;color:#445;padding:6px 11px;border:1px solid #d0d0d0;border-radius:8px;background:#fff}'
       + '.uxa-pf-due input{position:absolute;opacity:0;width:0;height:0}'
@@ -4609,16 +4611,50 @@
     // but hidden and shows a grid instead, so a plain .ac-card check would leave the filter lingering on the list view —
     // require at least one VISIBLE card. (The list view has Expand/Collapse all instead.)
     const cardLayout = [...document.querySelectorAll('.ac-card')].some(c => c.offsetParent !== null);
-    if (!creativeFilterOn() || aid().indexOf('today.') !== 0 || !cardLayout) { if (existing) existing.remove(); return; }
+    // List layout (grid #grdMyTasks): a virtualized grid we can't hide rows in. Workamajig's own Tasks search filters it
+    // properly (groups, totals) and matches the project number, so there the dropdown simply drives that search box.
+    const grid = document.getElementById('grdMyTasks');
+    const listLayout = !cardLayout && !!grid && grid.offsetParent !== null;
+    const native = document.querySelector('.frmTaskSearch input[name="searchText"]');
+    const setNative = v => { if (!native || native.value === v) return; native.value = v; native.dispatchEvent(new Event('input', { bubbles: true })); creativeWrote = v; };
+    if (!creativeFilterOn() || aid().indexOf('today.') !== 0 || (!cardLayout && !listLayout)) {
+      if (existing) existing.remove();
+      if (creativeWrote && native && native.value === creativeWrote) setNative('');   // don't leave our text behind in the search
+      creativeWrote = '';
+      return;
+    }
     // Card layout: beside the native Tasks search. Board layout hides that whole row, so use the top toolbar (the one with
     // the refresh button) instead — otherwise the filter exists but nobody can see it.
     const anchor = document.querySelector('.frmTaskSearch');
     let host = anchor && anchor.offsetParent !== null ? (anchor.parentElement || anchor) : null;
     if (!host) { const r = [...document.querySelectorAll('page.open menu.toolbar [data-action="refreshData"]')].find(b => b.offsetParent !== null); host = r ? r.closest('menu.toolbar') : null; }
+    if (listLayout) host = anchor && anchor.offsetParent !== null ? anchor.closest('menu.toolbar') : null;   // on the search row, after its buttons
     if (!host) { if (existing) existing.remove(); return; }
     if (!creativeLoaded) { creativeLoaded = true; try { creativeProj = localStorage.getItem(CREATIVE_LS) || ''; } catch (e) {} }
-    const counts = creativeCounts();
-    const projects = creativeProjects().filter(p => counts.get(p.key));   // only projects with cards in the showing layout
+    let counts, projects;
+    if (listLayout) {
+      // The search also filters the (hidden) stacked cards we count from, so take the project list only while it's empty
+      // and reuse it while a filter is on.
+      if (!native) { if (existing) existing.remove(); return; }
+      if (!native.value.trim() || !creativeListCache) {
+        const c = creativeCounts();
+        if (!native.value.trim() || c.size) creativeListCache = { counts: c, projects: creativeProjects().filter(p => c.get(p.key)) };
+      }
+      if (!creativeListCache) return;
+      ({ counts, projects } = creativeListCache);
+      if (native.value !== creativeProj) {
+        if (creativeWrote === creativeProj && creativeProj) {    // we had applied it and the user typed over / cleared the search
+          creativeProj = ''; creativeWrote = '';
+          try { localStorage.removeItem(CREATIVE_LS); } catch (e) {}
+        } else if (creativeProj && projects.some(p => p.key === creativeProj) && (!native.value || native.value === creativeWrote)) setNative(creativeProj);
+        else if (!creativeProj && creativeWrote && native.value === creativeWrote) setNative('');
+      } else creativeWrote = creativeProj;
+    } else {
+      if (creativeWrote && native && native.value === creativeWrote) setNative('');   // left the list: our text would also filter the stacked cards
+      creativeWrote = '';
+      counts = creativeCounts();
+      projects = creativeProjects().filter(p => counts.get(p.key));   // only projects with cards in the showing layout
+    }
     ensureCreativeFilterStyle();
     let wrap = existing;
     if (!wrap) {
@@ -4635,8 +4671,13 @@
         try { creativeProj ? localStorage.setItem(CREATIVE_LS, creativeProj) : localStorage.removeItem(CREATIVE_LS); } catch (err) {}
         e.target.classList.toggle('uxa-pf-on', !!creativeProj);
         creativeApply();
+        // List layout: an explicit pick replaces whatever is in the native search, so treat that text as ours.
+        const nat = document.querySelector('.frmTaskSearch input[name="searchText"]');
+        if (nat && nat.offsetParent !== null) creativeWrote = nat.value;
+        creativeFilterTick();
       });
     }
+    wrap.classList.toggle('uxa-pf-list', listLayout);          // list: dropdown only (the native search is right there)
     if (wrap.parentElement !== host) {                          // first insert, or the user switched layouts
       const sp = host.matches('menu.toolbar') ? host.querySelector(':scope > .spacer') : null;   // toolbar: left group, before the view switches
       host.insertBefore(wrap, sp);
@@ -4652,6 +4693,7 @@
         sel.value = creativeProj;
         sel.dataset.sig = sig;
       }
+      if (sel.value !== creativeProj) sel.value = creativeProj;   // e.g. the user cleared the native search in the list
       sel.classList.toggle('uxa-pf-on', !!creativeProj);
     } else { sel.hidden = true; creativeProj = ''; sel.dataset.sig = ''; }
     creativeApply();
