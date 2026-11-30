@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.99.10';
+  const VERSION = '0.100.0';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -5343,6 +5343,92 @@
     if (sp) sp.insertAdjacentElement('afterend', btn); else tb.appendChild(btn);
   }
 
+  // ---------- Side panels: expand to the full content area, and back ----------
+  // Workamajig opens most things as a panel sliding in from the right (page.child.open: left:100%, a fixed width and an
+  // inline translate3d(-<width>px)). On a wide window that leaves the panel squeezed while the page underneath sits idle.
+  // A button left of the panel's close (x) widens it to the whole content area and back; the choice is remembered per
+  // screen type (aid) in this browser. Alt+W toggles the top panel. CSS only: nothing is moved or re-rendered.
+  const PX_KEY = 'uxa.panelWide';
+  function panelExpandOn() { return true; }
+  let pxState = null;
+  function pxLoad() {
+    if (!pxState) { try { pxState = JSON.parse(localStorage.getItem(PX_KEY) || '{}') || {}; } catch (e) { pxState = {}; } }
+    return pxState;
+  }
+  function pxSave() { try { localStorage.setItem(PX_KEY, JSON.stringify(pxState || {})); } catch (e) {} }
+  const PX_ICON = {
+    out: '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9"/></svg>',
+    in: '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13 7H9V3M9 7l4.5-4.5M3 9h4v4M7 9l-4.5 4.5"/></svg>'
+  };
+  function ensurePxStyle() {
+    if (document.getElementById('uxa-px-style')) return;
+    const st = document.createElement('style'); st.id = 'uxa-px-style';
+    st.textContent = 'page.child.open[data-uxa-wide]{width:100% !important;max-width:100% !important;transform:translate3d(-100%,0,0) !important}' +
+      'button.uxa-px{flex:none;display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;margin:0 8px 0 0;padding:0;' +
+      'border:1px solid #b4b4b8;border-radius:10px;background:#fff;color:#333;cursor:pointer;box-sizing:border-box}' +
+      'button.uxa-px:hover{background:#f2f2f4}button.uxa-px svg{pointer-events:none;display:block}';
+    document.head.appendChild(st);
+  }
+  function pxApply(pg, wide) {
+    const was = pg.hasAttribute('data-uxa-wide');
+    if (wide) pg.setAttribute('data-uxa-wide', '1'); else pg.removeAttribute('data-uxa-wide');
+    const b = pg.uxaPxBtn;
+    if (b && b.dataset.wide !== (wide ? '1' : '0')) {
+      b.dataset.wide = wide ? '1' : '0';
+      b.innerHTML = wide ? PX_ICON.in : PX_ICON.out;
+      b.title = (wide ? 'Back to normal width' : 'Expand this panel') + ' (Alt+W)';
+      b.setAttribute('aria-label', b.title);
+    }
+    // Grids and editors size themselves from the panel width: let them re-measure once the slide has finished.
+    if (was !== !!wide) setTimeout(() => { try { window.dispatchEvent(new Event('resize')); } catch (e) {} }, 260);
+  }
+  function pxToggle(pg) {
+    const a = pg.dataset.aid || '';
+    const st = pxLoad();
+    if (st[a]) delete st[a]; else st[a] = 1;
+    pxSave(); pxApply(pg, !!st[a]);
+  }
+  function pxKey(e) {
+    if (!e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || e.code !== 'KeyW' || !panelExpandOn()) return;
+    const pgs = [...document.querySelectorAll('page.child.open')].filter(p => p.uxaPxBtn && p.uxaPxBtn.isConnected);
+    if (!pgs.length) return;
+    e.preventDefault(); e.stopPropagation();
+    pxToggle(pgs[pgs.length - 1]);
+  }
+  let pxKeyOn = false;
+  function panelExpandTick() {
+    const pgs = document.querySelectorAll('page.child.open');
+    if (!panelExpandOn() || !document.body.classList.contains('desktop')) {
+      document.querySelectorAll('button.uxa-px').forEach(n => n.remove());
+      document.querySelectorAll('page[data-uxa-wide]').forEach(n => n.removeAttribute('data-uxa-wide'));
+      return;
+    }
+    if (!pgs.length) return;
+    ensurePxStyle();
+    if (!pxKeyOn) { pxKeyOn = true; document.addEventListener('keydown', pxKey, true); }
+    const box = document.getElementById('pageContainer');
+    const room = box ? box.clientWidth : window.innerWidth;
+    const st = pxLoad();
+    pgs.forEach(pg => {
+      const x = pg.querySelector(':scope > header button.close');
+      // Nothing to gain when the panel already fills the content area (narrow windows).
+      const natural = parseInt(pg.style.maxWidth, 10) || 0;
+      if (!x || (natural && room - natural < 60)) {
+        if (pg.uxaPxBtn) { pg.uxaPxBtn.remove(); pg.uxaPxBtn = null; }
+        pg.removeAttribute('data-uxa-wide');
+        return;
+      }
+      if (!pg.uxaPxBtn || !pg.uxaPxBtn.isConnected || pg.uxaPxBtn.nextElementSibling !== x) {
+        const b = pg.uxaPxBtn || document.createElement('button');
+        b.type = 'button'; b.className = 'uxa-px';
+        if (!pg.uxaPxBtn) b.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); pxToggle(pg); });
+        pg.uxaPxBtn = b;
+        x.parentElement.insertBefore(b, x);
+      }
+      pxApply(pg, !!st[pg.dataset.aid || '']);
+    });
+  }
+
   // ---------- Conversation screen: link the task, and the places the thread belongs to ----------
   // The native thread screen (projects.diary.thread) prints "Task 1.7 - Name" as plain text. We turn the task name into
   // a link to its assignment (yours if you have one, otherwise the first; the schedule row when nobody is assigned) and
@@ -5457,6 +5543,7 @@
     timeGroupTick();
     resourceScheduleTick();
     threadLinksTick();
+    panelExpandTick();
   }
   function start() {
     if (window.__uxaT) return; // another instance is already handling this page; don't double-run
