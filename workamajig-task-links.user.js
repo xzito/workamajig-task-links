@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.100.1';
+  const VERSION = '0.101.0';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -4494,6 +4494,32 @@
     return [...map.entries()].map(([key, name]) => ({ key, name })).sort((a, b) => a.name.localeCompare(b.name));
   }
   const creativeCardHost = card => card.closest('li, taskcard') || card;
+  // Both layouts keep their cards in the DOM; only the showing one counts. The board (kanban) layout lives in <taskboard>.
+  const creativeBoardShowing = () => { const tb = document.querySelector('taskboard'); return !!tb && tb.offsetParent !== null; };
+  const CREATIVE_LS = 'uxa.todayProj';
+  let creativeLoaded = false;
+  function creativeCounts() {
+    const board = creativeBoardShowing(), n = new Map();
+    document.querySelectorAll('.ac-card').forEach(card => {
+      if (!!card.closest('taskboard') !== board) return;
+      const a = card.querySelector('.ac-title'), k = projKeyOf(a ? a.textContent : '');
+      n.set(k, (n.get(k) || 0) + 1);
+    });
+    return n;
+  }
+  // Board layout: each column header shows a card count (.tb-count). While filtering, show how many are left; put the
+  // native number back when the filter clears (or when Workamajig re-renders the header with a fresh number).
+  function creativeBinCounts(filtering) {
+    document.querySelectorAll('taskboard taskbin').forEach(bin => {
+      const c = bin.querySelector(':scope > header .tb-count'); if (!c) return;
+      if (c.dataset.uxaSet !== undefined && c.textContent !== c.dataset.uxaSet) { delete c.dataset.uxaSet; delete c.dataset.uxaOrig; } // native re-render
+      if (!filtering) { if (c.dataset.uxaOrig !== undefined) { c.textContent = c.dataset.uxaOrig; delete c.dataset.uxaOrig; delete c.dataset.uxaSet; } return; }
+      if (c.dataset.uxaOrig === undefined) c.dataset.uxaOrig = c.textContent;
+      const left = String([...bin.querySelectorAll('.ac-card')].filter(k => creativeCardHost(k).style.display !== 'none').length);
+      if (c.textContent !== left) c.textContent = left;
+      c.dataset.uxaSet = left;
+    });
+  }
   // Monday-00:00 .. Sunday-23:59 of the week containing today.
   function creativeWeekBounds() {
     const n = new Date(), d = new Date(n.getFullYear(), n.getMonth(), n.getDate());
@@ -4555,6 +4581,7 @@
       const anyVisible = [...gli.querySelectorAll('.ac-card')].some(c => creativeCardHost(c).style.display !== 'none');
       gli.style.display = (!filtering || anyVisible) ? '' : 'none';
     });
+    creativeBinCounts(filtering);
   }
   function ensureCreativeFilterStyle() {
     if (document.getElementById('uxa-pf-style')) return;
@@ -4564,6 +4591,9 @@
       + '.uxa-projfilter select:focus,.uxa-pf-search:focus{outline:none;border-color:#7ab51d;box-shadow:0 0 0 3px rgba(122,181,29,.15)}'
       + '.uxa-pf-search{font:inherit;font-size:13px;color:#222;padding:6px 10px;border:1px solid #d0d0d0;border-radius:8px;background:#fff;width:200px}'
       + '.uxa-pf-search::placeholder{color:#9aa}'
+      + '.uxa-projfilter select.uxa-pf-on{border-color:#7ab51d;background-color:#eef6e6;color:#3f6d12;font-weight:600}'
+      // In the board layout the Tasks search row is hidden, so the filter sits in the top toolbar instead.
+      + 'menu.toolbar > .uxa-projfilter{margin:0 0 0 14px;flex:none;flex-wrap:nowrap}menu.toolbar > .uxa-projfilter .uxa-pf-search{width:170px}menu.toolbar > .uxa-projfilter select{max-width:260px}'
       // "Due this week" is a toggle pill so its on/off state is obvious; the real checkbox is hidden but drives :checked.
       + '.uxa-pf-due{display:inline-flex;align-items:center;gap:6px;cursor:pointer;user-select:none;font:inherit;font-size:13px;color:#445;padding:6px 11px;border:1px solid #d0d0d0;border-radius:8px;background:#fff}'
       + '.uxa-pf-due input{position:absolute;opacity:0;width:0;height:0}'
@@ -4580,9 +4610,15 @@
     // require at least one VISIBLE card. (The list view has Expand/Collapse all instead.)
     const cardLayout = [...document.querySelectorAll('.ac-card')].some(c => c.offsetParent !== null);
     if (!creativeFilterOn() || aid().indexOf('today.') !== 0 || !cardLayout) { if (existing) existing.remove(); return; }
+    // Card layout: beside the native Tasks search. Board layout hides that whole row, so use the top toolbar (the one with
+    // the refresh button) instead — otherwise the filter exists but nobody can see it.
     const anchor = document.querySelector('.frmTaskSearch');
-    if (!anchor) { if (existing) existing.remove(); return; }
-    const projects = creativeProjects();
+    let host = anchor && anchor.offsetParent !== null ? (anchor.parentElement || anchor) : null;
+    if (!host) { const r = [...document.querySelectorAll('page.open menu.toolbar [data-action="refreshData"]')].find(b => b.offsetParent !== null); host = r ? r.closest('menu.toolbar') : null; }
+    if (!host) { if (existing) existing.remove(); return; }
+    if (!creativeLoaded) { creativeLoaded = true; try { creativeProj = localStorage.getItem(CREATIVE_LS) || ''; } catch (e) {} }
+    const counts = creativeCounts();
+    const projects = creativeProjects().filter(p => counts.get(p.key));   // only projects with cards in the showing layout
     ensureCreativeFilterStyle();
     let wrap = existing;
     if (!wrap) {
@@ -4594,19 +4630,29 @@
         + '<select class="uxa-pf-proj" aria-label="Filter by project" hidden></select>';
       wrap.querySelector('.uxa-pf-search').addEventListener('input', e => { creativeSearch = e.target.value.trim().toLowerCase(); creativeApply(); });
       wrap.querySelector('.uxa-pf-due input').addEventListener('change', e => { creativeDueWeek = e.target.checked; creativeApply(); });
-      wrap.querySelector('.uxa-pf-proj').addEventListener('change', e => { creativeProj = e.target.value; creativeApply(); });
-      (anchor.parentElement || anchor).appendChild(wrap);
+      wrap.querySelector('.uxa-pf-proj').addEventListener('change', e => {
+        creativeProj = e.target.value;
+        try { creativeProj ? localStorage.setItem(CREATIVE_LS, creativeProj) : localStorage.removeItem(CREATIVE_LS); } catch (err) {}
+        e.target.classList.toggle('uxa-pf-on', !!creativeProj);
+        creativeApply();
+      });
+    }
+    if (wrap.parentElement !== host) {                          // first insert, or the user switched layouts
+      const sp = host.matches('menu.toolbar') ? host.querySelector(':scope > .spacer') : null;   // toolbar: left group, before the view switches
+      host.insertBefore(wrap, sp);
     }
     const sel = wrap.querySelector('.uxa-pf-proj');
     if (projects.length >= 2) {
       sel.hidden = false;
-      const sig = projects.map(p => p.key).join('|');
+      const sig = projects.map(p => p.key + ':' + (counts.get(p.key) || 0)).join('|');
       if (sel.dataset.sig !== sig) {
         if (creativeProj && !projects.some(p => p.key === creativeProj)) creativeProj = '';
-        sel.innerHTML = '<option value="">All projects</option>' + projects.map(p => `<option value="${esc(p.key)}"${p.key === creativeProj ? ' selected' : ''}>${esc(p.name.length > 46 ? p.name.slice(0, 44) + '…' : p.name)}</option>`).join('');
+        const total = [...counts.values()].reduce((a, b) => a + b, 0);
+        sel.innerHTML = `<option value="">All projects (${total})</option>` + projects.map(p => `<option value="${esc(p.key)}"${p.key === creativeProj ? ' selected' : ''}>${esc(p.name.length > 46 ? p.name.slice(0, 44) + '…' : p.name)} (${counts.get(p.key) || 0})</option>`).join('');
         sel.value = creativeProj;
         sel.dataset.sig = sig;
       }
+      sel.classList.toggle('uxa-pf-on', !!creativeProj);
     } else { sel.hidden = true; creativeProj = ''; sel.dataset.sig = ''; }
     creativeApply();
   }
