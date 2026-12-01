@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.108.2';
+  const VERSION = '0.109.0';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -5960,10 +5960,13 @@
   }
 
   // ---------- Conversation screen: link the task, and the places the thread belongs to ----------
-  // The native thread screen (projects.diary.thread) prints "Task 1.7 - Name" as plain text. We turn the task name into
-  // a link to its assignment (yours if you have one, otherwise the first; the schedule row when nobody is assigned) and
-  // add a small row of links to where the thread lives: the task's assignment, its schedule row, the project's
-  // conversations, and the first post when this screen was opened on a reply. Read-only.
+  // The native thread screen (projects.diary.thread) leads with the word "Conversation", puts the subject in a small h2
+  // and prints "Task 1.7 - Name" as plain text under the post, so you can't tell at a glance what the thread is about.
+  // We reorder the hierarchy (CSS plus two inserted elements, nothing native is moved): the subject becomes the title,
+  // "Conversation" a small label, and a block above the posts names the task (linked to its assignment: yours if you
+  // have one, otherwise the first; the schedule row when nobody is assigned) with that assignment's status, and the
+  // project with its conversations and, on a reply, the full thread. Identical "Originally Sent To" / "Current Reply
+  // List" lines are merged. Read-only.
   const TL_AID = 'projects.diary.thread';
   function threadLinksOn() { return true; }
   const tlCache = new Map();                       // ActivityKey -> Promise<info|null>
@@ -5974,13 +5977,20 @@
         const row = (d.thread || [])[0] || d.activityFavorite;
         const r = Array.isArray(row) ? row[0] : row;
         if (!r || !(Number(r.ProjectKey) > 0)) return null;
-        const info = { pk: Number(r.ProjectKey), tk: Number(r.TaskKey) || 0, root: Number(r.RootActivityKey) || Number(key), tuk: 0 };
+        const info = { pk: Number(r.ProjectKey), tk: Number(r.TaskKey) || 0, root: Number(r.RootActivityKey) || Number(key), tuk: 0,
+          task: String(r.TaskFullName || [r.TaskID, r.TaskName].filter(Boolean).join(' - ') || '').trim(),
+          proj: String(r.ProjectFullName || '').trim(), status: '', statusUser: '' };
         if (info.tk) {
           try {
-            const slots = (await getSchedule(info.pk)).slots.get(info.tk) || [];
+            const sched = await getSchedule(info.pk);
+            const slots = sched.slots.get(info.tk) || [];
             const me = Number(window.System && System.user && System.user.userKey) || 0;
             const s = slots.find(x => Number(x.userKey) === me) || slots[0];
-            if (s) info.tuk = Number(s.taskUserKey) || 0;
+            if (s) {
+              info.tuk = Number(s.taskUserKey) || 0;
+              const tu = ((sched.raw && sched.raw.projectTaskUserData) || []).find(x => x.TaskUserKey === s.taskUserKey);
+              if (tu) { info.status = String(tu.StatusName || '').trim(); info.statusUser = String(tu.UserName || '').trim(); info.shared = slots.length > 1; }
+            }
           } catch (e) {}
         }
         return info;
@@ -5992,7 +6002,27 @@
     if (document.getElementById('uxa-tl-style')) return;
     const st = document.createElement('style'); st.id = 'uxa-tl-style';
     st.textContent = '.uxa-tl-a{color:#12a5b8;text-decoration:none;cursor:pointer}.uxa-tl-a:hover{text-decoration:underline}' +
-      '.uxa-tl-row{font-size:12px;padding-top:4px;color:#888}.uxa-tl-row .uxa-tl-a+.uxa-tl-a::before{content:"\\00b7";color:#bbb;margin:0 7px;display:inline-block;text-decoration:none}';
+      // Header: the subject is the title; "Conversation" becomes a small label above it; the header grows to fit.
+      'page[data-uxa-th]{grid-template-rows:auto minmax(0,1fr) !important}' +
+      'page[data-uxa-th]>header{height:auto !important;min-height:90px;align-items:flex-start !important}' +
+      'page[data-uxa-th]>header>div.vbox{height:auto !important;overflow:visible !important;max-width:none !important;flex:1 1 auto !important;min-width:0;padding-bottom:10px}' +
+      'page[data-uxa-th]>header>menu.toolbar,page[data-uxa-th]>header>button{margin-top:26px}' +
+      // A long subject must not squeeze the buttons: they keep their width and the title wraps beside them.
+      'page[data-uxa-th]>header>menu.toolbar{flex:none !important;overflow:visible !important}page[data-uxa-th]>header>div.spacer{display:none !important}' +
+      'page[data-uxa-th]>header h1{font-size:12px !important;line-height:16px !important;height:auto !important;flex:none !important;overflow:visible !important;color:#8a8a8f !important;font-weight:400 !important;letter-spacing:.02em}' +
+      '.uxa-th-title{font-size:28px;line-height:1.2;font-weight:500;padding-top:2px;overflow-wrap:anywhere}' +
+      'page[data-uxa-th] section.scrollable>menu.toolbar>h2{display:none !important}' +
+      'page[data-uxa-thb]>header [data-action~="openProjectDash"]{display:none !important}' +
+      'page[data-uxa-thb="task"] #lstDiary [data-uxa-thl]{display:none !important}' +
+      '#lstDiary [data-uxa-thr="hide"]{display:none !important}' +
+      // The block under the header: what the conversation is about.
+      '.uxa-th-box{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 14px;align-items:baseline;border:1px solid #e3e3e6;border-radius:10px;padding:12px 16px;margin:0 0 14px;max-width:900px;font-size:13px;color:#555}' +
+      '.uxa-th-l{font-size:11px;color:#8a8a8f}' +
+      '.uxa-th-task{font-size:17px;font-weight:600;line-height:1.3}' +
+      '.uxa-th-st{display:inline-flex;align-items:center;gap:5px;margin-left:10px;padding:1px 9px;border-radius:10px;background:#f1f1f3;color:#444;font-size:11px;font-weight:400;white-space:nowrap;vertical-align:2px}' +
+      '.uxa-th-st i{width:7px;height:7px;border-radius:50%;display:inline-block}' +
+      '.uxa-th-sub{font-size:12px;padding-top:4px}' +
+      '.uxa-th-box .uxa-th-sep{color:#bbb;margin:0 7px}.uxa-th-box a[data-go="convs"],.uxa-th-box a[data-go="root"]{white-space:nowrap}';
     document.head.appendChild(st);
   }
   function tlClick(e) {
@@ -6004,42 +6034,101 @@
     else if (d.go === 'task') { try { sessionStorage.setItem(SS_KEY, String(d.tk)); } catch (err) {} openApp('projects.schedule.edit2', Number(d.k)); }
     else if (d.go === 'convs') openApp('projects.diary.dash', Number(d.k));
     else if (d.go === 'root') openApp(TL_AID, Number(d.k));
+    else if (d.go === 'proj') {
+      // Workamajig's own project link, hidden while ours stands in for it.
+      const pg = a.closest('page');
+      const nb = pg && pg.querySelector(':scope > header [data-action~="openProjectDash"]');
+      if (nb) nb.click(); else openApp('dashboards.project.dash', Number(d.k));
+    }
+  }
+  function tlReset(pg) {
+    pg.querySelectorAll('.uxa-th-box,.uxa-th-title,.uxa-tl-row').forEach(n => n.remove());
+    pg.querySelectorAll('[data-uxa-thl]').forEach(n => n.removeAttribute('data-uxa-thl'));
+    pg.querySelectorAll('[data-uxa-thr]').forEach(n => { if (n.dataset.uxaThr !== 'hide') n.textContent = n.dataset.uxaThr; n.removeAttribute('data-uxa-thr'); });
+    pg.querySelectorAll('[data-uxa-tl]').forEach(n => { n.textContent = n.dataset.uxaTl; n.removeAttribute('data-uxa-tl'); });
+    pg.removeAttribute('data-uxa-th'); pg.removeAttribute('data-uxa-thb');
+    pg.uxaTlKey = 0;
+  }
+  function tlBox(pg, key, info) {
+    const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+    const link = (o, text, cls) => { const a = el('a', 'uxa-tl-a' + (cls ? ' ' + cls : ''), text); a.href = o.href; a.title = o.tip || ''; a.dataset.go = o.go; a.dataset.k = o.k; a.dataset.tk = info.tk; return a; };
+    const sep = () => el('span', 'uxa-th-sep', '·');
+    const box = el('div', 'uxa-th-box');
+    if (info.tk) {
+      const main = info.tuk ? { go: 'asg', k: info.tuk, href: urls.assignment(info.tuk), tip: 'Open the assignment' }
+        : { go: 'task', k: info.pk, href: urls.task(info.pk, info.tk), tip: 'Show this task in the schedule' };
+      const cell = el('div');
+      cell.appendChild(link(main, info.task || 'Task', 'uxa-th-task'));
+      if (info.status) {
+        const st = el('span', 'uxa-th-st'); st.title = info.statusUser ? info.statusUser + '’s assignment' : '';
+        const dot = el('i'); dot.style.background = STATUS_COLORS[info.status] || '#9b9b9b';
+        // Several people on the task can each be at a different status: say whose this is.
+        st.append(dot, document.createTextNode((info.shared && info.statusUser ? info.statusUser.split(/\s+/)[0] + ': ' : '') + info.status));
+        cell.appendChild(st);
+      }
+      const sub = el('div', 'uxa-th-sub');
+      if (info.tuk) sub.append(link(main, 'Open assignment'), sep());
+      sub.appendChild(link({ go: 'task', k: info.pk, href: urls.task(info.pk, info.tk), tip: 'Show this task in the schedule' }, 'Show in schedule'));
+      cell.appendChild(sub);
+      box.append(el('span', 'uxa-th-l', 'Task'), cell);
+    }
+    const nb = pg.querySelector(':scope > header [data-action~="openProjectDash"]');
+    const pcell = el('div');
+    pcell.appendChild(link({ go: 'proj', k: info.pk, href: BASE + '?aid=dashboards.project.dash&k=' + info.pk, tip: 'Open the project' }, (nb && nb.textContent.trim()) || info.proj || 'Project'));
+    pcell.append(sep(), link({ go: 'convs', k: info.pk, href: BASE + '?aid=projects.diary.dash&k=' + info.pk, tip: 'All conversations on this project' }, 'Project conversations'));
+    if (info.root && info.root !== key) pcell.append(sep(), link({ go: 'root', k: info.root, href: urls.thread(info.root), tip: 'Open the thread from its first post' }, 'Full thread'));
+    box.append(el('span', 'uxa-th-l', 'Project'), pcell);
+    return box;
   }
   function threadLinksTick() {
     const pg = document.querySelector('page.open[data-aid="' + TL_AID + '"]');
     if (!pg) return;
-    if (!threadLinksOn()) {
-      pg.querySelectorAll('.uxa-tl-row').forEach(n => n.remove());
-      pg.querySelectorAll('[data-uxa-tl]').forEach(n => { n.textContent = n.dataset.uxaTl; n.removeAttribute('data-uxa-tl'); });
-      return;
-    }
+    if (!threadLinksOn()) { if (pg.uxaTlKey || pg.hasAttribute('data-uxa-th')) tlReset(pg); return; }
     const rb = pg.querySelector('header [data-action="reply"][data-key]');
     const key = rb && Number(rb.dataset.key);
     if (!(key > 0)) return;
-    const lines = [...pg.querySelectorAll('#lstDiary li div.pad-b-s.pad-t-m')].filter(n => !n.dataset.uxaTl && !n.children.length && /^Task\s+\S/.test(n.textContent.trim()));
-    if (!lines.length || pg.uxaTlBusy) return;
+    ensureTlStyle();
+    // 1. The subject as the page title.
+    const h1 = pg.querySelector(':scope > header h1');
+    const h2 = pg.querySelector('section.scrollable > menu.toolbar > h2');
+    const subj = h2 ? h2.textContent.trim() : '';
+    let title = pg.querySelector(':scope > header .uxa-th-title');
+    if (subj && h1) {
+      if (!title) { title = document.createElement('div'); title.className = 'uxa-th-title'; h1.insertAdjacentElement('afterend', title); }
+      if (title.textContent !== subj) title.textContent = subj;
+      if (!pg.hasAttribute('data-uxa-th')) pg.setAttribute('data-uxa-th', '1');
+    } else {
+      if (title) title.remove();
+      pg.removeAttribute('data-uxa-th');
+    }
+    // 2. The per-post "Task ..." line is replaced by the block; identical recipient lines are merged into one.
+    pg.querySelectorAll('#lstDiary li div.pad-b-s.pad-t-m:not([data-uxa-thl])').forEach(n => {
+      if (/^Task\s+\S/.test(n.textContent.trim())) n.setAttribute('data-uxa-thl', '1');
+    });
+    pg.querySelectorAll('#lstDiary li div.muted:not([data-uxa-thr])').forEach(n => {
+      const m = /^Originally Sent To:\s*(.+)$/.exec(n.textContent.trim());
+      const nx = n.nextElementSibling;
+      const m2 = m && nx && !nx.children.length && /^Current Reply List:\s*(.+)$/.exec(nx.textContent.trim());
+      if (!m2 || n.children.length) return;
+      const norm = s => s.split(',').map(x => x.trim()).filter(Boolean).sort().join('|');
+      if (norm(m[1]) !== norm(m2[1])) return;
+      n.dataset.uxaThr = n.textContent; n.textContent = 'Sent to and replying: ' + m[1].trim();
+      nx.dataset.uxaThr = 'hide';
+    });
+    // 3. The block: task (with its status and links) and project.
+    const have = pg.querySelector('.uxa-th-box');
+    if (have && pg.uxaTlKey === key) return;
+    if (pg.uxaTlBusy) return;
     pg.uxaTlBusy = true;
     tlInfo(key).then(info => {
       pg.uxaTlBusy = false;
-      if (!info || !info.tk || !pg.isConnected) return;
-      ensureTlStyle();
+      const list = pg.querySelector('#lstDiary');
+      if (!info || !pg.isConnected || !list || !threadLinksOn()) return;
       if (!pg.uxaTlClick) { pg.uxaTlClick = true; pg.addEventListener('click', tlClick, true); }
-      const main = info.tuk ? { go: 'asg', k: info.tuk, href: urls.assignment(info.tuk), tip: 'Open the assignment' }
-        : { go: 'task', k: info.pk, href: urls.task(info.pk, info.tk), tip: 'Show this task in the schedule' };
-      const link = (o, text) => { const a = document.createElement('a'); a.className = 'uxa-tl-a'; a.href = o.href; a.title = o.tip || ''; a.dataset.go = o.go; a.dataset.k = o.k; a.dataset.tk = info.tk; a.textContent = text; return a; };
-      lines.forEach(n => {
-        if (n.dataset.uxaTl || !n.isConnected) return;
-        const full = n.textContent.trim();
-        n.dataset.uxaTl = full;
-        n.textContent = 'Task ';
-        n.appendChild(link(main, full.replace(/^Task\s+/, '')));
-        const row = document.createElement('div'); row.className = 'uxa-tl-row';
-        if (info.tuk) row.appendChild(link(main, 'Open assignment'));
-        row.appendChild(link({ go: 'task', k: info.pk, href: urls.task(info.pk, info.tk), tip: 'Show this task in the schedule' }, 'Show in schedule'));
-        row.appendChild(link({ go: 'convs', k: info.pk, href: BASE + '?aid=projects.diary.dash&k=' + info.pk, tip: 'All conversations on this project' }, 'Project conversations'));
-        if (info.root && info.root !== key) row.appendChild(link({ go: 'root', k: info.root, href: urls.thread(info.root), tip: 'Open the thread from its first post' }, 'Full thread'));
-        n.appendChild(row);
-      });
+      pg.querySelectorAll('.uxa-th-box').forEach(n => n.remove());
+      list.insertAdjacentElement('beforebegin', tlBox(pg, key, info));
+      pg.uxaTlKey = key;
+      pg.setAttribute('data-uxa-thb', info.tk ? 'task' : 'proj');
     });
   }
 
