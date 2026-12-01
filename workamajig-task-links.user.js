@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.108.1';
+  const VERSION = '0.108.2';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -3156,7 +3156,11 @@
   function boardModel(raw = board.data) {
     const tasks = new Map((raw.tasks || []).map(t => [t.TaskKey, t]));
     const parents = new Set((raw.tasks || []).map(t => t.SummaryTaskKey).filter(Boolean));
-    const tus = raw.projectTaskUserData || [];
+    // Only assignments whose task is in the schedule. A recurring task (RecurringFreq/RecurringMax) exists as one task
+    // per occurrence, but Workamajig returns only the current occurrence in `tasks` while projectTaskUserData carries the
+    // assignments of ALL of them. Those extra rows have no task to show, rename or delete (the board drew them as
+    // "(task)"), and Workamajig recreates them if removed, so they are not cards.
+    const tus = (raw.projectTaskUserData || []).filter(tu => tasks.has(tu.TaskKey));
     const statuses = (raw.taskUserStatus || []).map((st, i) => ({ key: st.k, name: st.l, color: STATUS_COLORS[st.l] || FALLBACK_COLORS[i % FALLBACK_COLORS.length] }));
     const today = new Date(); today.setHours(0, 0, 0, 0);
     const cards = tus.map(tu => {
