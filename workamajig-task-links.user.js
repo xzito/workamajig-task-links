@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.110.0';
+  const VERSION = '0.110.1';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -5448,8 +5448,12 @@
   function ensurePfStyle() {
     if (document.getElementById('uxa-pf-style')) return;
     const st = document.createElement('style'); st.id = 'uxa-pf-style';
-    st.textContent = 'page[data-uxa-dim]::after{content:"";position:absolute;inset:0;border-radius:inherit;background:rgba(0,0,0,var(--uxa-pf,.15));' +
-      'pointer-events:none;z-index:2147483000}' +
+    // The scrim exists (invisible) on every open layer while the feature is on, so it can fade in and out instead of
+    // popping: only its opacity changes. The page's own transition (Workamajig's slide) is left alone.
+    st.textContent = 'html[data-uxa-pf] #pageContainer>page.open::after{content:"";position:absolute;inset:0;border-radius:inherit;background:rgba(0,0,0,var(--uxa-pf,.15));' +
+      'pointer-events:none;z-index:2147483000;opacity:0;transition:opacity .28s ease}' +
+      'html[data-uxa-pf] #pageContainer>page.open[data-uxa-dim]::after{opacity:1}' +
+      '@media (prefers-reduced-motion:reduce){html[data-uxa-pf] #pageContainer>page.open::after{transition:none}}' +
       'page[data-uxa-top]{box-shadow:-14px 0 36px rgba(10,14,25,.22),-1px 0 0 rgba(10,14,25,.10) !important}';
     document.head.appendChild(st);
   }
@@ -5457,6 +5461,8 @@
     const pc = document.getElementById('pageContainer');
     if (!pc) return;
     const on = panelFocusOn() && document.body.classList.contains('desktop');
+    const root = document.documentElement;
+    if (on !== root.hasAttribute('data-uxa-pf')) { if (on) { ensurePfStyle(); root.setAttribute('data-uxa-pf', '1'); } else root.removeAttribute('data-uxa-pf'); }
     const pgs = on ? [...pc.querySelectorAll(':scope > page.open')] : [];
     const top = pgs.length > 1 ? pgs[pgs.length - 1] : null;      // one layer alone: nothing to tell apart
     pc.querySelectorAll(':scope > page[data-uxa-dim],:scope > page[data-uxa-top]').forEach(p => {
