@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.102.0';
+  const VERSION = '0.103.0';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -5517,6 +5517,192 @@
     });
   }
 
+  // ---------- Today: "Needs attention" tab (assignments waiting on review or blocked) ----------
+  // A fourth tab on the Today pages listing every open assignment whose workflow status says it is waiting on someone
+  // (Ready for Review / Blocked / Awaiting Feedback), across all projects, so it gets picked up instead of sitting.
+  // Data comes from Workamajig's own Assignments report engine (ReportingManager.runListing, same as Tasks in Global
+  // Search): we take an Assignments view definition, add the Status and Project Manager columns and replace its conditions
+  // with "Assignment Status LIKE …" (condition code 9 = Like; the FIRST condition must carry andOr "or" for an OR chain).
+  // Read-only. Gated via needsAttentionOn() (sync rewrites it to ON('today.attention')).
+  function needsAttentionOn() { return true; }
+  const NA_LS = 'uxa.naPM';
+  const NA_LIKE = ['%Review%', '%Block%', '%Feedback%'];
+  const NA_TTL = 5 * 60 * 1000;
+  const na = { rows: null, err: '', loading: false, at: 0, pm: null, open: false, mode: 'tab' };
+  const naMe = () => String((window.System && System.user && System.user.userName) || '').trim();
+  async function naLoad() {
+    if (na.loading) return;
+    na.loading = true; na.err = ''; naRender();
+    try {
+      const def = JSON.parse(JSON.stringify(await taskSearchDef()));
+      const cols = def.columns && def.columns.children;
+      if (!cols || !cols.length) throw new Error('The Assignments view has no columns to build on.');
+      const have = new Set(cols.map(c => c.name));
+      ['Assignment Status', 'Project Manager', 'Assignment Plan Completion Date', 'Assignment Percentage Complete'].forEach((n, i) => {
+        if (!have.has(n)) cols.push(Object.assign({}, cols[0], { name: n, columnHeading: n, displayHeading: n, Key: String(900 + i), sortOrder: '0', sortDirection: '0', sortLabel: '', groupRows: '0', subTotal: '0' }));
+      });
+      def.conditions = { nodeName: 'conditions', children: NA_LIKE.map((p, i) => ({
+        calculated: '0', dataType: 'String', conditionName: 'Like', andOr: 'or', andOrLabel: 'OR', condition: '9', Key: String(i + 1), inputType: 'text',
+        parameter1: p, parameter2: '', dataTypeLabel: 'Text', prompt: '0', batch: '0', calcAfter: '0', nodeName: 'condition', promptText: 'Assignment Status Like', values: '1', name: 'Assignment Status' })) };
+      const r = await call('WJ.Reports.Framework.Platinum.ReportingManager', 'runListing',
+        { report: def, restrictOptions: {}, dynamicOptions: {}, searchText: '', ExportType: 0, AutoPrint: false }, true);
+      if (r.errors && r.errors.length) throw new Error('Workamajig could not run the assignments list.');
+      const day = v => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(v || '')); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null; };
+      na.rows = ((r.data && r.data.rows) || [])
+        .filter(x => x.TaskUserKeyPK && !(+x.Assignment_Percentage_Complete >= 100) && !x.Assignment_Actual_Completion_Date)
+        .map(x => ({ tuk: x.TaskUserKeyPK, pk: x.ProjectKey, num: String(x.ProjectNumber || '').trim(), proj: String(x.ProjectName || x.ProjectFullName || '').trim(),
+          id: String(x.TaskID || '').trim(), name: String(x.TaskName || '').trim(), who: String(x.UserName || '').trim(), pm: String(x.Project_Manager || '').trim(),
+          status: String(x.Assignment_Status || '').trim(), due: day(x.Assignment_Plan_Completion_Date || x.PlanComplete), pct: Math.round(+x.Assignment_Percentage_Complete || 0) }))
+        .sort((a, b) => ((a.due ? a.due.getTime() : Infinity) - (b.due ? b.due.getTime() : Infinity)) || a.num.localeCompare(b.num) || a.id.localeCompare(b.id, undefined, { numeric: true }));
+      na.at = Date.now();
+    } catch (e) { na.err = (e && e.message) || String(e); }
+    na.loading = false; naRender();
+  }
+  // Which PM's projects to show: the saved choice, else you when you manage any of these projects, else everyone.
+  function naScope() {
+    const pms = new Map();
+    (na.rows || []).forEach(r => pms.set(r.pm, (pms.get(r.pm) || 0) + 1));
+    if (na.pm === null) { let s = null; try { s = localStorage.getItem(NA_LS); } catch (e) {} na.pm = s !== null ? s : (pms.has(naMe()) ? naMe() : ''); }
+    const pm = na.pm && pms.has(na.pm) ? na.pm : '';
+    return { pms, pm, rows: (na.rows || []).filter(r => !pm || r.pm === pm) };
+  }
+  function ensureNaStyle() {
+    if (document.getElementById('uxa-na-style')) return;
+    const s = document.createElement('style'); s.id = 'uxa-na-style';
+    s.textContent = 'button.uxa-na-tab .uxa-na-n{display:inline-block;min-width:16px;margin-left:6px;padding:1px 5px;border-radius:9px;background:#d9342b;color:#fff;font:600 11px/14px -apple-system,Segoe UI,Roboto,sans-serif;text-align:center}'
+      + 'button.uxa-na-tab .uxa-na-n[data-n="0"]{background:#c9ccd3}'
+      + 'div.uxa-na-row{display:flex;align-items:center;justify-content:space-between;gap:10px;height:33px;box-sizing:border-box;padding:4px 9px 4px 0;font-size:12px;line-height:25px;color:#333;cursor:pointer;border-radius:5px}'
+      + 'div.uxa-na-row:hover{background:#f6f7f9}page[data-uxa-na] div.uxa-na-row{font-weight:600}'
+      + 'div.uxa-na-row .uxa-na-n{flex:none;padding:2px 10px;border-radius:5px;font-weight:600;font-size:13px;line-height:20px;color:#fff;background:#d9342b}div.uxa-na-row .uxa-na-n[data-n="0"],div.uxa-na-row .uxa-na-n[data-n="…"]{color:#8a8a8a;background:#f2f2f2}'
+      + '#uxa-na .na-back{font:inherit;padding:6px 12px;border:1px solid #d0d0d0;border-radius:8px;background:#fff;cursor:pointer}#uxa-na .na-back:hover{background:#f4f5f7}#uxa-na.na-list{padding-left:20px}'
+      + 'page[data-uxa-na] [data-uxa-na-stack]{display:none !important}'
+      + 'page[data-uxa-na] button[data-action~="tabSelected"].active{background:transparent !important;color:inherit !important;box-shadow:none !important}'
+      + '#uxa-na{display:none;flex:1 1 auto;min-height:0;overflow:auto;font:13px/1.4 -apple-system,Segoe UI,Roboto,sans-serif;color:#222;padding:4px 2px 24px}'
+      + 'page[data-uxa-na] #uxa-na{display:block}'
+      + '#uxa-na .na-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:2px 0 12px}'
+      + '#uxa-na .na-title{font-weight:600;font-size:15px}#uxa-na .na-sub{color:#667;font-size:12px}'
+      + '#uxa-na select{font:inherit;padding:6px 10px;border:1px solid #d0d0d0;border-radius:8px;background:#fff;cursor:pointer;max-width:260px}'
+      + '#uxa-na .na-refresh{font:inherit;padding:6px 12px;border:1px solid #d0d0d0;border-radius:8px;background:#fff;cursor:pointer}#uxa-na .na-refresh:hover{background:#f4f5f7}'
+      + '#uxa-na table{border-collapse:collapse;width:100%;max-width:1400px}'
+      + '#uxa-na th{text-align:left;font-weight:600;font-size:12px;color:#667;padding:7px 10px;border-bottom:1px solid #dcdfe4;white-space:nowrap;position:sticky;top:0;background:#fff}'
+      + '#uxa-na td{padding:8px 10px;border-bottom:1px solid #eef0f3;vertical-align:top}'
+      + '#uxa-na tbody tr:hover{background:#f7f9fc}'
+      + '#uxa-na a{color:#1a6fb5;text-decoration:none;cursor:pointer;font-weight:500}#uxa-na a:hover{text-decoration:underline}'
+      + '#uxa-na .na-proj{color:#667;font-size:12px}#uxa-na .na-num{white-space:nowrap}'
+      + '#uxa-na .na-st{display:inline-block;padding:2px 8px;border-radius:10px;background:#fdecea;color:#a3261e;font-size:12px;white-space:nowrap}'
+      + '#uxa-na .na-late{color:#c0271d;font-weight:600;white-space:nowrap}#uxa-na .na-date{white-space:nowrap}#uxa-na .na-r{text-align:right}'
+      + '#uxa-na .na-msg{padding:28px 10px;color:#667}#uxa-na .na-err{color:#a3261e}';
+    (document.head || document.documentElement).appendChild(s);
+  }
+  function naRender() {
+    const btn = document.querySelector('.uxa-na-tab');
+    const { pms, pm, rows } = naScope();
+    if (btn) { const n = btn.querySelector('.uxa-na-n'); const v = na.rows ? String(rows.length) : '…'; if (n.textContent !== v) { n.textContent = v; n.dataset.n = v; } }
+    const box = document.getElementById('uxa-na');
+    if (!box || !na.open) return;
+    const fmt = d => d ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '';
+    const t0 = new Date(); t0.setHours(0, 0, 0, 0);
+    const late = d => d ? Math.round((t0 - d) / 864e5) : 0;
+    const total = (na.rows || []).length;
+    box.classList.toggle('na-list', na.mode === 'list');
+    let h = '<div class="na-bar">' + (na.mode === 'list' ? '<button type="button" class="na-back">← Back</button>' : '') + '<span class="na-title">Assignments waiting on review or blocked</span>';
+    if (na.rows && pms.size) h += `<select class="na-pm" aria-label="Project manager"><option value="">All project managers (${total})</option>`
+      + [...pms.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([k, n]) => `<option value="${esc(k)}"${k === pm ? ' selected' : ''}>${esc(k || 'No project manager')} (${n})</option>`).join('') + '</select>';
+    h += `<button type="button" class="na-refresh">${na.loading ? 'Loading…' : 'Refresh'}</button>`;
+    if (na.at) h += `<span class="na-sub">Earliest due first. Updated ${new Date(na.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}.</span>`;
+    h += '</div>';
+    if (na.err) h += `<div class="na-msg na-err">${esc(na.err)}</div>`;
+    else if (!na.rows) h += '<div class="na-msg">Loading assignments…</div>';
+    else if (!rows.length) h += `<div class="na-msg">Nothing is waiting on review or blocked${pm ? ' on ' + esc(pm) + '’s projects' : ''}.</div>`;
+    else h += '<table><thead><tr><th>Project</th><th>Assignment</th><th>Assigned to</th><th>Project manager</th><th>Status</th><th>Plan complete</th><th class="na-r">% complete</th></tr></thead><tbody>'
+      + rows.map(r => { const l = late(r.due); return `<tr><td><a class="na-num" data-go="proj" data-k="${esc(r.pk)}" href="${esc(urls.project(r.pk))}">${esc(r.num)}</a><div class="na-proj">${esc(r.proj)}</div></td>`
+        + `<td><a data-go="asg" data-k="${esc(r.tuk)}" href="${esc(urls.assignment(r.tuk))}">${esc((r.id ? r.id + ' - ' : '') + r.name)}</a></td>`
+        + `<td>${esc(r.who || 'No one assigned')}</td><td>${esc(r.pm)}</td><td><span class="na-st">${esc(r.status)}</span></td>`
+        + `<td>${l > 0 ? `<span class="na-late">${esc(fmt(r.due))} · ${l}d late</span>` : `<span class="na-date">${esc(fmt(r.due))}</span>`}</td><td class="na-r">${r.pct}%</td></tr>`; }).join('')
+      + '</tbody></table>';
+    if (box.dataset.h !== h) { box.innerHTML = h; box.dataset.h = h; }
+  }
+  function naSetOpen(pg, open) {
+    na.open = open;
+    const btn = pg.querySelector('button.uxa-na-tab');   // tab layout only; the list row is styled from the page attribute
+    if (open) pg.setAttribute('data-uxa-na', '1'); else pg.removeAttribute('data-uxa-na');
+    if (btn) btn.classList.toggle('active', open);
+    if (open) { if (!na.rows || Date.now() - na.at > NA_TTL) naLoad(); else naRender(); }
+  }
+  function needsAttentionTick() {
+    // Not aid(): opening an assignment from our list puts a child page on top and changes the URL, but Today is still open underneath.
+    const pg = document.querySelector('page.open[data-aid^="today."]');
+    // Two Today layouts: the assignee pages (today.creative, …) have Tasks / Conversations / Daily Feed tabs, so we add a
+    // tab. Today - Project Manager has no tabs but its own "Items Needing Attention" jump list (li[data-key="9"] is
+    // "Assignments due but not done"), so we add a row there and show our list in place of the right-hand column.
+    let mode = null, stack = null, first = null, list = null;
+    if (pg && needsAttentionOn()) {
+      first = pg.querySelector('menu.toolbar button[data-action~="tabSelected"][data-target="tabProjects"]');
+      stack = first && pg.querySelector('#tabMain');
+      if (first && stack) mode = 'tab';
+      else {
+        const li9 = pg.querySelector('listview li[data-key="9"]');
+        list = li9 && li9.parentElement;
+        const left = list && list.closest('div.scrollable');
+        stack = left && left.nextElementSibling;
+        if (list && stack) mode = 'list';
+      }
+    }
+    if (!mode) {
+      document.querySelectorAll('.uxa-na-tab, #uxa-na').forEach(e => e.remove());
+      document.querySelectorAll('page[data-uxa-na]').forEach(e => e.removeAttribute('data-uxa-na'));
+      document.querySelectorAll('[data-uxa-na-stack]').forEach(e => e.removeAttribute('data-uxa-na-stack'));
+      na.open = false;
+      return;
+    }
+    ensureNaStyle();
+    na.mode = mode;
+    if (!stack.hasAttribute('data-uxa-na-stack')) stack.setAttribute('data-uxa-na-stack', '');
+    const toggle = e => { e.preventDefault(); e.stopPropagation(); naSetOpen(pg, !na.open || !pg.hasAttribute('data-uxa-na')); };
+    if (mode === 'tab') {
+      const menu = first.parentElement;
+      if (!menu.querySelector('button.uxa-na-tab')) {
+        const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'btn-std text uxa-na-tab';
+        btn.title = 'Assignments marked Ready for Review or Blocked, across all projects';
+        btn.innerHTML = 'Needs attention<span class="uxa-na-n" data-n="…">…</span>';
+        const tabs = menu.querySelectorAll('button[data-action~="tabSelected"]');
+        tabs[tabs.length - 1].after(btn);
+        btn.addEventListener('click', toggle);
+        // Any native tab takes the page back from us.
+        if (!menu.dataset.uxaNa) { menu.dataset.uxaNa = '1'; menu.addEventListener('click', e => { const t = e.target.closest && e.target.closest('button[data-action~="tabSelected"]'); if (t && na.open) naSetOpen(pg, false); }, true); }
+      }
+    } else if (!(list.nextElementSibling && list.nextElementSibling.classList.contains('uxa-na-tab'))) {
+      // A sibling right after the native list, NOT an <li> inside it: Workamajig's delegated list handler fires for any
+      // li in there (it opened an empty "Item List" page for ours).
+      document.querySelectorAll('div.uxa-na-tab').forEach(e => e.remove());
+      const row = document.createElement('div'); row.className = 'uxa-na-tab uxa-na-row'; row.setAttribute('role', 'button'); row.tabIndex = 0;
+      row.title = 'Assignments marked Ready for Review or Blocked, across all projects';
+      row.innerHTML = '<span>Assignments waiting on review or blocked</span><span class="uxa-na-n" data-n="…">…</span>';
+      list.after(row);
+      row.addEventListener('click', toggle);
+      row.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') toggle(e); });
+      // Any native row opens its own screen; give the column back first.
+      if (!list.dataset.uxaNa) { list.dataset.uxaNa = '1'; list.addEventListener('click', e => { const t = e.target.closest && e.target.closest('li'); if (t && na.open) naSetOpen(pg, false); }, true); }
+    }
+    let box = document.getElementById('uxa-na');
+    if (!box || box.previousElementSibling !== stack) {
+      if (box) box.remove();
+      box = document.createElement('div'); box.id = 'uxa-na';
+      stack.after(box);
+      box.addEventListener('click', e => {
+        const a = e.target.closest && e.target.closest('a[data-go]');
+        if (a) { if (!plainClick(e)) return; e.preventDefault(); openApp(a.dataset.go === 'asg' ? 'projects.production.assignment' : 'dashboards.project.dash', a.dataset.k); return; }
+        if (e.target.closest('.na-refresh')) naLoad();
+        else if (e.target.closest('.na-back')) naSetOpen(pg, false);
+      });
+      box.addEventListener('change', e => { if (!e.target.classList.contains('na-pm')) return; na.pm = e.target.value; try { localStorage.setItem(NA_LS, na.pm); } catch (err) {} naRender(); });
+      na.open = pg.hasAttribute('data-uxa-na');
+    }
+    if (!na.rows && !na.loading && !na.err) naLoad();                       // first visit: fetch for the badge count
+    else if (na.rows && !na.loading && Date.now() - na.at > NA_TTL && !document.hidden) naLoad();
+    else naRender();
+  }
+
   // ---------- Page headers: stop a long subtitle from cropping the title ----------
   // Workamajig gives every page header a fixed 90px row. When the subtitle under the title wraps to a second line, the
   // title (h1) is squeezed and its top gets cut off. Where we see a clipped title we let that header grow instead.
@@ -5657,6 +5843,7 @@
     threadLinksTick();
     panelExpandTick();
     headerFitTick();
+    needsAttentionTick();
   }
   function start() {
     if (window.__uxaT) return; // another instance is already handling this page; don't double-run
