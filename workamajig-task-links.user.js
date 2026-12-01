@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.104.0';
+  const VERSION = '0.104.1';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -5606,6 +5606,8 @@
       + 'div.uxa-na-row .uxa-na-n{flex:none;padding:2px 10px;border-radius:5px;font-weight:600;font-size:13px;line-height:20px;color:#fff;background:#d9342b}div.uxa-na-row .uxa-na-n[data-n="0"],div.uxa-na-row .uxa-na-n[data-n="…"]{color:#8a8a8a;background:#f2f2f2}'
       + '#uxa-na .na-back{font:inherit;padding:6px 12px;border:1px solid #d0d0d0;border-radius:8px;background:#fff;cursor:pointer}#uxa-na .na-back:hover{background:#f4f5f7}#uxa-na.na-list{padding-left:20px}'
       + 'page[data-uxa-na] [data-uxa-na-stack]{display:none !important}'
+      // Our list has one layout, so the Tasks-only controls (card / list / board switches, its refresh, the project filter) step aside.
+      + 'page[data-uxa-na] menu.toolbar:has(.uxa-na-tab) > button.toggle-radio,page[data-uxa-na] menu.toolbar:has(.uxa-na-tab) > [data-action="refreshData"],page[data-uxa-na] menu.toolbar:has(.uxa-na-tab) > .uxa-projfilter{display:none !important}'
       + 'page[data-uxa-na] button[data-action~="tabSelected"].active{background:transparent !important;color:inherit !important;box-shadow:none !important}'
       + '#uxa-na{display:none;flex:1 1 auto;min-height:0;overflow:auto;font:13px/1.4 -apple-system,Segoe UI,Roboto,sans-serif;color:#222;padding:4px 2px 24px}'
       + 'page[data-uxa-na] #uxa-na{display:block}'
