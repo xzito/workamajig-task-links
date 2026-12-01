@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.103.0';
+  const VERSION = '0.104.0';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -5528,43 +5528,73 @@
   const NA_LS = 'uxa.naPM';
   const NA_LIKE = ['%Review%', '%Block%', '%Feedback%'];
   const NA_TTL = 5 * 60 * 1000;
-  const na = { rows: null, err: '', loading: false, at: 0, pm: null, open: false, mode: 'tab' };
+  const na = { rows: null, nodesc: null, err: '', loading: false, at: 0, pm: null, type: null, admin: false, open: false, mode: 'tab' };
   const naMe = () => String((window.System && System.user && System.user.userName) || '').trim();
+  // The kinds of problem the list can show. More get added here (each needs rows + columns in naRender).
+  const NA_TYPES = [
+    { key: 'review', label: 'Waiting on review or blocked', title: 'Assignments waiting on review or blocked', empty: 'Nothing is waiting on review or blocked' },
+    { key: 'nodesc', label: 'No description', title: 'Open tasks with no description', empty: 'Every open task has a description' }
+  ];
+  // Tasks a description isn't expected on: project admin / accounting placeholders. Hidden unless "Include admin tasks" is
+  // ticked. These names follow the first customer's conventions; they belong in a portal setting once a second org needs it.
+  const NA_ADMIN = /\[DON'?T TRACK TIME\]|^\s*(expense\b|internal labor|labor contingency|value add|project management|project admin|project accounting|project setup|growth strategy)/i;
+  const naDay = v => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(v || '')); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null; };
+  const naSort = (a, b) => ((a.due ? a.due.getTime() : Infinity) - (b.due ? b.due.getTime() : Infinity)) || a.num.localeCompare(b.num) || a.id.localeCompare(b.id, undefined, { numeric: true });
+  const naRow = x => ({ tuk: x.TaskUserKeyPK, tk: x.TaskKey, pk: x.ProjectKey, num: String(x.ProjectNumber || '').trim(), proj: String(x.ProjectName || x.ProjectFullName || '').trim(),
+    id: String(x.TaskID || '').trim(), name: String(x.TaskName || '').trim(), who: String(x.UserName || '').trim(), pm: String(x.Project_Manager || '').trim(),
+    status: String(x.Assignment_Status || '').trim(), due: naDay(x.Assignment_Plan_Completion_Date || x.PlanComplete), pct: Math.round(+x.Assignment_Percentage_Complete || +x.PercComp || 0) });
+  async function naRun(conditions) {
+    const def = JSON.parse(JSON.stringify(await taskSearchDef()));
+    const cols = def.columns && def.columns.children;
+    if (!cols || !cols.length) throw new Error('The Assignments view has no columns to build on.');
+    const have = new Set(cols.map(c => c.name));
+    ['Assignment Status', 'Project Manager', 'Assignment Plan Completion Date', 'Assignment Percentage Complete', 'Task Description'].forEach((n, i) => {
+      if (!have.has(n)) cols.push(Object.assign({}, cols[0], { name: n, columnHeading: n, displayHeading: n, Key: String(900 + i), sortOrder: '0', sortDirection: '0', sortLabel: '', groupRows: '0', subTotal: '0' }));
+    });
+    def.conditions = { nodeName: 'conditions', children: conditions };
+    const r = await call('WJ.Reports.Framework.Platinum.ReportingManager', 'runListing',
+      { report: def, restrictOptions: {}, dynamicOptions: {}, searchText: '', ExportType: 0, AutoPrint: false }, true);
+    if (r.errors && r.errors.length) throw new Error('Workamajig could not run the assignments list.');
+    return (r.data && r.data.rows) || [];
+  }
   async function naLoad() {
     if (na.loading) return;
     na.loading = true; na.err = ''; naRender();
     try {
-      const def = JSON.parse(JSON.stringify(await taskSearchDef()));
-      const cols = def.columns && def.columns.children;
-      if (!cols || !cols.length) throw new Error('The Assignments view has no columns to build on.');
-      const have = new Set(cols.map(c => c.name));
-      ['Assignment Status', 'Project Manager', 'Assignment Plan Completion Date', 'Assignment Percentage Complete'].forEach((n, i) => {
-        if (!have.has(n)) cols.push(Object.assign({}, cols[0], { name: n, columnHeading: n, displayHeading: n, Key: String(900 + i), sortOrder: '0', sortDirection: '0', sortLabel: '', groupRows: '0', subTotal: '0' }));
-      });
-      def.conditions = { nodeName: 'conditions', children: NA_LIKE.map((p, i) => ({
+      const like = NA_LIKE.map((p, i) => ({
         calculated: '0', dataType: 'String', conditionName: 'Like', andOr: 'or', andOrLabel: 'OR', condition: '9', Key: String(i + 1), inputType: 'text',
-        parameter1: p, parameter2: '', dataTypeLabel: 'Text', prompt: '0', batch: '0', calcAfter: '0', nodeName: 'condition', promptText: 'Assignment Status Like', values: '1', name: 'Assignment Status' })) };
-      const r = await call('WJ.Reports.Framework.Platinum.ReportingManager', 'runListing',
-        { report: def, restrictOptions: {}, dynamicOptions: {}, searchText: '', ExportType: 0, AutoPrint: false }, true);
-      if (r.errors && r.errors.length) throw new Error('Workamajig could not run the assignments list.');
-      const day = v => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(v || '')); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null; };
-      na.rows = ((r.data && r.data.rows) || [])
-        .filter(x => x.TaskUserKeyPK && !(+x.Assignment_Percentage_Complete >= 100) && !x.Assignment_Actual_Completion_Date)
-        .map(x => ({ tuk: x.TaskUserKeyPK, pk: x.ProjectKey, num: String(x.ProjectNumber || '').trim(), proj: String(x.ProjectName || x.ProjectFullName || '').trim(),
-          id: String(x.TaskID || '').trim(), name: String(x.TaskName || '').trim(), who: String(x.UserName || '').trim(), pm: String(x.Project_Manager || '').trim(),
-          status: String(x.Assignment_Status || '').trim(), due: day(x.Assignment_Plan_Completion_Date || x.PlanComplete), pct: Math.round(+x.Assignment_Percentage_Complete || 0) }))
-        .sort((a, b) => ((a.due ? a.due.getTime() : Infinity) - (b.due ? b.due.getTime() : Infinity)) || a.num.localeCompare(b.num) || a.id.localeCompare(b.id, undefined, { numeric: true }));
+        parameter1: p, parameter2: '', dataTypeLabel: 'Text', prompt: '0', batch: '0', calcAfter: '0', nodeName: 'condition', promptText: 'Assignment Status Like', values: '1', name: 'Assignment Status' }));
+      const open = x => !(+x.Assignment_Percentage_Complete >= 100) && !x.Assignment_Actual_Completion_Date;
+      // Two reads: the review/blocked assignments (filtered by Workamajig), and every assignment row for the no-description
+      // check (a blank-text condition is ignored server-side, so that one is filtered here).
+      const [rev, all] = await Promise.all([naRun(like), naRun([])]);
+      na.rows = rev.filter(x => x.TaskUserKeyPK && open(x)).map(naRow).sort(naSort);
+      // One line per TASK (a task can have several assignees): open leaf tasks whose description is blank.
+      const tasks = new Map();
+      all.forEach(x => {
+        if (!x.TaskKey || +x.TaskType === 1 || !open(x) || +x.PercComp >= 100) return;          // TaskType 1 = summary row
+        if (String(x.Task_Description || '').replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim()) return;
+        const t = tasks.get(x.TaskKey);
+        if (!t) tasks.set(x.TaskKey, Object.assign(naRow(x), { admin: NA_ADMIN.test(String(x.TaskName || '')) }));
+        else if (x.UserName && t.who.split(', ').indexOf(String(x.UserName).trim()) < 0) t.who = (t.who ? t.who + ', ' : '') + String(x.UserName).trim();
+      });
+      na.nodesc = [...tasks.values()].sort(naSort);
       na.at = Date.now();
     } catch (e) { na.err = (e && e.message) || String(e); }
     na.loading = false; naRender();
   }
   // Which PM's projects to show: the saved choice, else you when you manage any of these projects, else everyone.
   function naScope() {
+    const lists = { review: na.rows || [], nodesc: (na.nodesc || []).filter(r => na.admin || !r.admin) };
     const pms = new Map();
-    (na.rows || []).forEach(r => pms.set(r.pm, (pms.get(r.pm) || 0) + 1));
-    if (na.pm === null) { let s = null; try { s = localStorage.getItem(NA_LS); } catch (e) {} na.pm = s !== null ? s : (pms.has(naMe()) ? naMe() : ''); }
+    Object.values(lists).forEach(l => l.forEach(r => pms.set(r.pm, (pms.get(r.pm) || 0) + 1)));
+    if (na.pm === null && na.rows) {   // only once the data is in, or "you" is never found
+      let s = null; try { s = localStorage.getItem(NA_LS); } catch (e) {} na.pm = s !== null ? s : (pms.has(naMe()) ? naMe() : ''); }
+    if (na.type === null) { let s = null; try { s = localStorage.getItem(NA_LS + '.type'); } catch (e) {} na.type = NA_TYPES.some(t => t.key === s) ? s : 'review'; }
     const pm = na.pm && pms.has(na.pm) ? na.pm : '';
-    return { pms, pm, rows: (na.rows || []).filter(r => !pm || r.pm === pm) };
+    const by = {}; let total = 0;
+    NA_TYPES.forEach(t => { by[t.key] = lists[t.key].filter(r => !pm || r.pm === pm); total += by[t.key].length; });
+    return { pms, pm, by, total, rows: by[na.type] };
   }
   function ensureNaStyle() {
     if (document.getElementById('uxa-na-style')) return;
@@ -5591,34 +5621,53 @@
       + '#uxa-na .na-proj{color:#667;font-size:12px}#uxa-na .na-num{white-space:nowrap}'
       + '#uxa-na .na-st{display:inline-block;padding:2px 8px;border-radius:10px;background:#fdecea;color:#a3261e;font-size:12px;white-space:nowrap}'
       + '#uxa-na .na-late{color:#c0271d;font-weight:600;white-space:nowrap}#uxa-na .na-date{white-space:nowrap}#uxa-na .na-r{text-align:right}'
+      + '#uxa-na .na-types{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 10px}'
+      + '#uxa-na .na-type{font:inherit;display:inline-flex;align-items:center;gap:7px;padding:6px 12px;border:1px solid #d0d0d0;border-radius:16px;background:#fff;color:#334;cursor:pointer}'
+      + '#uxa-na .na-type:hover{background:#f4f5f7}#uxa-na .na-type.on{background:#2b2f36;border-color:#2b2f36;color:#fff}'
+      + '#uxa-na .na-tn{min-width:16px;padding:1px 6px;border-radius:9px;background:#d9342b;color:#fff;font-weight:600;font-size:11px;line-height:14px;text-align:center}#uxa-na .na-tn[data-n="0"]{background:#c9ccd3}'
+      + '#uxa-na .na-admin{display:inline-flex;align-items:center;gap:6px;margin-left:8px;color:#556;font-size:12px;cursor:pointer}#uxa-na .na-admin input{-webkit-appearance:checkbox;appearance:auto;opacity:1;display:inline-block;position:static;width:14px;height:14px;margin:0;flex:none}#uxa-na .na-h{margin:0 0 8px}#uxa-na .na-none{color:#a3261e}'
       + '#uxa-na .na-msg{padding:28px 10px;color:#667}#uxa-na .na-err{color:#a3261e}';
     (document.head || document.documentElement).appendChild(s);
   }
   function naRender() {
     const btn = document.querySelector('.uxa-na-tab');
-    const { pms, pm, rows } = naScope();
-    if (btn) { const n = btn.querySelector('.uxa-na-n'); const v = na.rows ? String(rows.length) : '…'; if (n.textContent !== v) { n.textContent = v; n.dataset.n = v; } }
+    const { pms, pm, by, total, rows } = naScope();
+    if (btn) { const n = btn.querySelector('.uxa-na-n'); const v = na.rows ? String(total) : '…'; if (n.textContent !== v) { n.textContent = v; n.dataset.n = v; } }
     const box = document.getElementById('uxa-na');
     if (!box || !na.open) return;
     const fmt = d => d ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '';
     const t0 = new Date(); t0.setHours(0, 0, 0, 0);
     const late = d => d ? Math.round((t0 - d) / 864e5) : 0;
-    const total = (na.rows || []).length;
+    const type = NA_TYPES.find(t => t.key === na.type) || NA_TYPES[0];
+    const all = [...pms.values()].reduce((a, b) => a + b, 0);
     box.classList.toggle('na-list', na.mode === 'list');
-    let h = '<div class="na-bar">' + (na.mode === 'list' ? '<button type="button" class="na-back">← Back</button>' : '') + '<span class="na-title">Assignments waiting on review or blocked</span>';
-    if (na.rows && pms.size) h += `<select class="na-pm" aria-label="Project manager"><option value="">All project managers (${total})</option>`
+    let h = '<div class="na-bar">' + (na.mode === 'list' ? '<button type="button" class="na-back">← Back</button>' : '') + '<span class="na-title">Needs attention</span>';
+    if (na.rows && pms.size) h += `<select class="na-pm" aria-label="Project manager"><option value="">All project managers (${all})</option>`
       + [...pms.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([k, n]) => `<option value="${esc(k)}"${k === pm ? ' selected' : ''}>${esc(k || 'No project manager')} (${n})</option>`).join('') + '</select>';
     h += `<button type="button" class="na-refresh">${na.loading ? 'Loading…' : 'Refresh'}</button>`;
-    if (na.at) h += `<span class="na-sub">Earliest due first. Updated ${new Date(na.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}.</span>`;
+    if (na.at) h += `<span class="na-sub">Updated ${new Date(na.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}.</span>`;
     h += '</div>';
+    // What kind of problem to look at: one chip per type, each with its count for the chosen project manager.
+    if (na.rows) h += '<div class="na-types" role="tablist">' + NA_TYPES.map(t => `<button type="button" role="tab" class="na-type${t.key === type.key ? ' on' : ''}" data-type="${t.key}" aria-selected="${t.key === type.key}">${esc(t.label)}<span class="na-tn" data-n="${by[t.key].length}">${by[t.key].length}</span></button>`).join('')
+      + (type.key === 'nodesc' ? `<label class="na-admin" title="Admin and accounting placeholders such as Project Management, Internal Labor, Expense and [DON'T TRACK TIME] tasks"><input type="checkbox"${na.admin ? ' checked' : ''}> Include admin tasks</label>` : '') + '</div>';
+    const projCell = r => `<td><a class="na-num" data-go="proj" data-k="${esc(r.pk)}" href="${esc(urls.project(r.pk))}">${esc(r.num)}</a><div class="na-proj">${esc(r.proj)}</div></td>`;
+    const dueCell = r => { const l = late(r.due); return `<td>${l > 0 ? `<span class="na-late">${esc(fmt(r.due))} · ${l}d late</span>` : `<span class="na-date">${esc(fmt(r.due))}</span>`}</td>`; };
+    const label = r => esc((r.id ? r.id + ' - ' : '') + r.name);
     if (na.err) h += `<div class="na-msg na-err">${esc(na.err)}</div>`;
-    else if (!na.rows) h += '<div class="na-msg">Loading assignments…</div>';
-    else if (!rows.length) h += `<div class="na-msg">Nothing is waiting on review or blocked${pm ? ' on ' + esc(pm) + '’s projects' : ''}.</div>`;
-    else h += '<table><thead><tr><th>Project</th><th>Assignment</th><th>Assigned to</th><th>Project manager</th><th>Status</th><th>Plan complete</th><th class="na-r">% complete</th></tr></thead><tbody>'
-      + rows.map(r => { const l = late(r.due); return `<tr><td><a class="na-num" data-go="proj" data-k="${esc(r.pk)}" href="${esc(urls.project(r.pk))}">${esc(r.num)}</a><div class="na-proj">${esc(r.proj)}</div></td>`
-        + `<td><a data-go="asg" data-k="${esc(r.tuk)}" href="${esc(urls.assignment(r.tuk))}">${esc((r.id ? r.id + ' - ' : '') + r.name)}</a></td>`
-        + `<td>${esc(r.who || 'No one assigned')}</td><td>${esc(r.pm)}</td><td><span class="na-st">${esc(r.status)}</span></td>`
-        + `<td>${l > 0 ? `<span class="na-late">${esc(fmt(r.due))} · ${l}d late</span>` : `<span class="na-date">${esc(fmt(r.due))}</span>`}</td><td class="na-r">${r.pct}%</td></tr>`; }).join('')
+    else if (!na.rows) h += '<div class="na-msg">Loading…</div>';
+    else if (!rows.length) h += `<div class="na-msg">${esc(type.empty)}${pm ? ' on ' + esc(pm) + '’s projects' : ''}.</div>`;
+    else if (type.key === 'review') h += `<div class="na-sub na-h">${esc(type.title)}. Earliest due first.</div>`
+      + '<table><thead><tr><th>Project</th><th>Assignment</th><th>Assigned to</th><th>Project manager</th><th>Status</th><th>Plan complete</th><th class="na-r">% complete</th></tr></thead><tbody>'
+      + rows.map(r => `<tr>${projCell(r)}<td><a data-go="asg" data-k="${esc(r.tuk)}" href="${esc(urls.assignment(r.tuk))}">${label(r)}</a></td>`
+        + `<td>${esc(r.who || 'No one assigned')}</td><td>${esc(r.pm)}</td><td><span class="na-st">${esc(r.status)}</span></td>${dueCell(r)}<td class="na-r">${r.pct}%</td></tr>`).join('')
+      + '</tbody></table>';
+    else h += `<div class="na-sub na-h">${esc(type.title)}. Earliest due first. Open one and add what to do and what “done” looks like.</div>`
+      + '<table><thead><tr><th>Project</th><th>Task</th><th>Assigned to</th><th>Project manager</th><th>Plan complete</th><th class="na-r">% complete</th></tr></thead><tbody>'
+      // With an assignee the assignment page is the quickest place to write the description; otherwise the schedule row.
+      + rows.map(r => `<tr>${projCell(r)}<td>${r.tuk && r.who
+          ? `<a data-go="asg" data-k="${esc(r.tuk)}" href="${esc(urls.assignment(r.tuk))}">${label(r)}</a>`
+          : `<a data-go="task" data-k="${esc(r.pk)}" data-tk="${esc(r.tk)}" href="${esc(urls.task(r.pk, r.tk))}">${label(r)}</a>`}</td>`
+        + `<td>${r.who ? esc(r.who) : '<span class="na-none">No one assigned</span>'}</td><td>${esc(r.pm)}</td>${dueCell(r)}<td class="na-r">${r.pct}%</td></tr>`).join('')
       + '</tbody></table>';
     if (box.dataset.h !== h) { box.innerHTML = h; box.dataset.h = h; }
   }
@@ -5663,7 +5712,7 @@
       const menu = first.parentElement;
       if (!menu.querySelector('button.uxa-na-tab')) {
         const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'btn-std text uxa-na-tab';
-        btn.title = 'Assignments marked Ready for Review or Blocked, across all projects';
+        btn.title = 'Work on your projects that needs a nudge: waiting on review or blocked, and tasks with no description';
         btn.innerHTML = 'Needs attention<span class="uxa-na-n" data-n="…">…</span>';
         const tabs = menu.querySelectorAll('button[data-action~="tabSelected"]');
         tabs[tabs.length - 1].after(btn);
@@ -5676,8 +5725,8 @@
       // li in there (it opened an empty "Item List" page for ours).
       document.querySelectorAll('div.uxa-na-tab').forEach(e => e.remove());
       const row = document.createElement('div'); row.className = 'uxa-na-tab uxa-na-row'; row.setAttribute('role', 'button'); row.tabIndex = 0;
-      row.title = 'Assignments marked Ready for Review or Blocked, across all projects';
-      row.innerHTML = '<span>Assignments waiting on review or blocked</span><span class="uxa-na-n" data-n="…">…</span>';
+      row.title = 'Work on your projects that needs a nudge: waiting on review or blocked, and tasks with no description';
+      row.innerHTML = '<span>Needs attention</span><span class="uxa-na-n" data-n="…">…</span>';
       list.after(row);
       row.addEventListener('click', toggle);
       row.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') toggle(e); });
@@ -5685,17 +5734,29 @@
       if (!list.dataset.uxaNa) { list.dataset.uxaNa = '1'; list.addEventListener('click', e => { const t = e.target.closest && e.target.closest('li'); if (t && na.open) naSetOpen(pg, false); }, true); }
     }
     let box = document.getElementById('uxa-na');
-    if (!box || box.previousElementSibling !== stack) {
+    if (!box || box.parentElement !== stack.parentElement) {
       if (box) box.remove();
       box = document.createElement('div'); box.id = 'uxa-na';
       stack.after(box);
       box.addEventListener('click', e => {
         const a = e.target.closest && e.target.closest('a[data-go]');
-        if (a) { if (!plainClick(e)) return; e.preventDefault(); openApp(a.dataset.go === 'asg' ? 'projects.production.assignment' : 'dashboards.project.dash', a.dataset.k); return; }
+        if (a) {
+          if (!plainClick(e)) return;
+          e.preventDefault();
+          if (a.dataset.go === 'task') { try { sessionStorage.setItem(SS_KEY, String(a.dataset.tk)); } catch (err) {} openApp('projects.schedule.edit2', Number(a.dataset.k)); }
+          else openApp(a.dataset.go === 'asg' ? 'projects.production.assignment' : 'dashboards.project.dash', Number(a.dataset.k));
+          return;
+        }
+        const chip = e.target.closest('.na-type');
+        if (chip) { na.type = chip.dataset.type; try { localStorage.setItem(NA_LS + '.type', na.type); } catch (err) {} naRender(); return; }
         if (e.target.closest('.na-refresh')) naLoad();
         else if (e.target.closest('.na-back')) naSetOpen(pg, false);
       });
-      box.addEventListener('change', e => { if (!e.target.classList.contains('na-pm')) return; na.pm = e.target.value; try { localStorage.setItem(NA_LS, na.pm); } catch (err) {} naRender(); });
+      box.addEventListener('change', e => {
+        if (e.target.closest('.na-admin')) { na.admin = e.target.checked; naRender(); return; }
+        if (!e.target.classList.contains('na-pm')) return;
+        na.pm = e.target.value; try { localStorage.setItem(NA_LS, na.pm); } catch (err) {} naRender();
+      });
       na.open = pg.hasAttribute('data-uxa-na');
     }
     if (!na.rows && !na.loading && !na.err) naLoad();                       // first visit: fetch for the badge count
