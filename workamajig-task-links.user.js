@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.110.1';
+  const VERSION = '0.110.2';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -5443,14 +5443,14 @@
   // layer has its own, so layers never darken twice.
   function panelFocusOn() { return true; }
   function panelFocusPct() { return null; }
-  const PF_DEFAULT = 15;
+  const PF_DEFAULT = 22;
   let pfShown = null;
   function ensurePfStyle() {
     if (document.getElementById('uxa-pf-style')) return;
     const st = document.createElement('style'); st.id = 'uxa-pf-style';
     // The scrim exists (invisible) on every open layer while the feature is on, so it can fade in and out instead of
     // popping: only its opacity changes. The page's own transition (Workamajig's slide) is left alone.
-    st.textContent = 'html[data-uxa-pf] #pageContainer>page.open::after{content:"";position:absolute;inset:0;border-radius:inherit;background:rgba(0,0,0,var(--uxa-pf,.15));' +
+    st.textContent = 'html[data-uxa-pf] #pageContainer>page.open::after{content:"";position:absolute;inset:0;border-radius:inherit;background:rgba(0,0,0,var(--uxa-pf,.22));' +
       'pointer-events:none;z-index:2147483000;opacity:0;transition:opacity .28s ease}' +
       'html[data-uxa-pf] #pageContainer>page.open[data-uxa-dim]::after{opacity:1}' +
       '@media (prefers-reduced-motion:reduce){html[data-uxa-pf] #pageContainer>page.open::after{transition:none}}' +
