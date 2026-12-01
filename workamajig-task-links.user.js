@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.104.1';
+  const VERSION = '0.105.0';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -5528,12 +5528,14 @@
   const NA_LS = 'uxa.naPM';
   const NA_LIKE = ['%Review%', '%Block%', '%Feedback%'];
   const NA_TTL = 5 * 60 * 1000;
-  const na = { rows: null, nodesc: null, err: '', loading: false, at: 0, pm: null, type: null, admin: false, open: false, mode: 'tab' };
+  const NA_CONV_TTL = 15 * 60 * 1000, NA_CONV_DAYS = 10;
+  const na = { rows: null, nodesc: null, convs: null, convAt: 0, convLoading: false, convErr: '', pmOf: new Map(), err: '', loading: false, at: 0, pm: null, type: null, admin: false, open: false, mode: 'tab' };
   const naMe = () => String((window.System && System.user && System.user.userName) || '').trim();
   // The kinds of problem the list can show. More get added here (each needs rows + columns in naRender).
   const NA_TYPES = [
     { key: 'review', label: 'Waiting on review or blocked', title: 'Assignments waiting on review or blocked', empty: 'Nothing is waiting on review or blocked' },
-    { key: 'nodesc', label: 'No description', title: 'Open tasks with no description', empty: 'Every open task has a description' }
+    { key: 'nodesc', label: 'No description', title: 'Open tasks with no description', empty: 'Every open task has a description' },
+    { key: 'reply', label: 'Waiting for a reply', title: 'Conversations waiting for a reply', empty: 'No conversation is waiting for a reply' }
   ];
   // Tasks a description isn't expected on: project admin / accounting placeholders. Hidden unless "Include admin tasks" is
   // ticked. These names follow the first customer's conventions; they belong in a portal setting once a second org needs it.
@@ -5557,7 +5559,7 @@
     if (r.errors && r.errors.length) throw new Error('Workamajig could not run the assignments list.');
     return (r.data && r.data.rows) || [];
   }
-  async function naLoad() {
+  async function naLoad(force) {
     if (na.loading) return;
     na.loading = true; na.err = ''; naRender();
     try {
@@ -5579,13 +5581,41 @@
         else if (x.UserName && t.who.split(', ').indexOf(String(x.UserName).trim()) < 0) t.who = (t.who ? t.who + ', ' : '') + String(x.UserName).trim();
       });
       na.nodesc = [...tasks.values()].sort(naSort);
+      na.pmOf = new Map();                                       // ProjectKey -> project manager, for the conversations list
+      all.forEach(x => { if (x.ProjectKey && !na.pmOf.has(String(x.ProjectKey))) na.pmOf.set(String(x.ProjectKey), String(x.Project_Manager || '').trim()); });
+      if (na.convs) na.convs.forEach(c => { c.pm = na.pmOf.get(String(c.pk)) || ''; });
       na.at = Date.now();
     } catch (e) { na.err = (e && e.message) || String(e); }
     na.loading = false; naRender();
+    if (!na.err && (force || !na.convs || Date.now() - na.convAt > NA_CONV_TTL)) naLoadConvs();
+  }
+  // Conversations waiting for a reply, by the team's rule: started in the last NA_CONV_DAYS days, no replies yet, and the
+  // subject doesn't start with a check mark (their "info only, no reply needed" convention). One call returns every
+  // thread on every project (Entity tProject, EntityKey 0: one row per thread, its latest post, with ReplyCount). It is
+  // big and slow (seconds, megabytes; no date filter exists), so it runs after the quick lists and is kept for 15 minutes.
+  async function naLoadConvs() {
+    if (na.convLoading) return;
+    na.convLoading = true; na.convErr = ''; naRender();
+    try {
+      const res = await call('Modules.Projects.Production', 'getConversations', { Entity: 'tProject', EntityKey: 0 }, true);
+      if (res.errors && res.errors.length) throw new Error('Workamajig could not load the conversations.');
+      const c0 = new Date(); c0.setHours(0, 0, 0, 0); c0.setDate(c0.getDate() - NA_CONV_DAYS);
+      na.convs = ((res.data && res.data.diary) || [])
+        .filter(x => +x.ProjectKey > 0 && !(+x.ReplyCount > 0) && String(x.ActivityKey) === String(x.RootActivityKey || x.ActivityKey)
+          && !/^\s*\u2705/.test(String(x.Subject || '')) && (naDay(x.DateAdded) || 0) >= c0)
+        .map(x => ({ rk: x.ActivityKey, pk: x.ProjectKey, num: String(x.ProjectNumber || '').trim(),
+          proj: String(x.ProjectFullName || '').replace(String(x.ProjectNumber || ''), '').replace(/^[\s-]+/, '').trim(),
+          id: '', name: String(x.Subject || '(no subject)').trim(), who: String(x.OriginatorUserName || x.AddedByUserName || '').trim(),
+          task: +x.TaskKey > 0 ? ((String(x.TaskID || '').trim() ? String(x.TaskID).trim() + ' - ' : '') + String(x.TaskName || '').trim()) : '',
+          pm: na.pmOf.get(String(x.ProjectKey)) || '', due: naDay(x.DateAdded) }))
+        .sort(naSort);
+      na.convAt = Date.now();
+    } catch (e) { na.convErr = (e && e.message) || String(e); }
+    na.convLoading = false; naRender();
   }
   // Which PM's projects to show: the saved choice, else you when you manage any of these projects, else everyone.
   function naScope() {
-    const lists = { review: na.rows || [], nodesc: (na.nodesc || []).filter(r => na.admin || !r.admin) };
+    const lists = { review: na.rows || [], nodesc: (na.nodesc || []).filter(r => na.admin || !r.admin), reply: na.convs || [] };
     const pms = new Map();
     Object.values(lists).forEach(l => l.forEach(r => pms.set(r.pm, (pms.get(r.pm) || 0) + 1)));
     if (na.pm === null && na.rows) {   // only once the data is in, or "you" is never found
@@ -5626,7 +5656,7 @@
       + '#uxa-na .na-types{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 10px}'
       + '#uxa-na .na-type{font:inherit;display:inline-flex;align-items:center;gap:7px;padding:6px 12px;border:1px solid #d0d0d0;border-radius:16px;background:#fff;color:#334;cursor:pointer}'
       + '#uxa-na .na-type:hover{background:#f4f5f7}#uxa-na .na-type.on{background:#2b2f36;border-color:#2b2f36;color:#fff}'
-      + '#uxa-na .na-tn{min-width:16px;padding:1px 6px;border-radius:9px;background:#d9342b;color:#fff;font-weight:600;font-size:11px;line-height:14px;text-align:center}#uxa-na .na-tn[data-n="0"]{background:#c9ccd3}'
+      + '#uxa-na .na-tn{min-width:16px;padding:1px 6px;border-radius:9px;background:#d9342b;color:#fff;font-weight:600;font-size:11px;line-height:14px;text-align:center}#uxa-na .na-tn[data-n="0"],#uxa-na .na-tn[data-n="…"]{background:#c9ccd3}'
       + '#uxa-na .na-admin{display:inline-flex;align-items:center;gap:6px;margin-left:8px;color:#556;font-size:12px;cursor:pointer}#uxa-na .na-admin input{-webkit-appearance:checkbox;appearance:auto;opacity:1;display:inline-block;position:static;width:14px;height:14px;margin:0;flex:none}#uxa-na .na-h{margin:0 0 8px}#uxa-na .na-none{color:#a3261e}'
       + '#uxa-na .na-msg{padding:28px 10px;color:#667}#uxa-na .na-err{color:#a3261e}';
     (document.head || document.documentElement).appendChild(s);
@@ -5645,23 +5675,30 @@
     box.classList.toggle('na-list', na.mode === 'list');
     let h = '<div class="na-bar">' + (na.mode === 'list' ? '<button type="button" class="na-back">← Back</button>' : '') + '<span class="na-title">Needs attention</span>';
     if (na.rows && pms.size) h += `<select class="na-pm" aria-label="Project manager"><option value="">All project managers (${all})</option>`
-      + [...pms.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([k, n]) => `<option value="${esc(k)}"${k === pm ? ' selected' : ''}>${esc(k || 'No project manager')} (${n})</option>`).join('') + '</select>';
+      + [...pms.entries()].filter(([k]) => k).sort((a, b) => a[0].localeCompare(b[0])).map(([k, n]) => `<option value="${esc(k)}"${k === pm ? ' selected' : ''}>${esc(k)} (${n})</option>`)   // rows whose project has no known PM show under "All" only.join('') + '</select>';
     h += `<button type="button" class="na-refresh">${na.loading ? 'Loading…' : 'Refresh'}</button>`;
     if (na.at) h += `<span class="na-sub">Updated ${new Date(na.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}.</span>`;
     h += '</div>';
+    const cnt = t => (t.key === 'reply' && !na.convs ? '…' : by[t.key].length);
     // What kind of problem to look at: one chip per type, each with its count for the chosen project manager.
-    if (na.rows) h += '<div class="na-types" role="tablist">' + NA_TYPES.map(t => `<button type="button" role="tab" class="na-type${t.key === type.key ? ' on' : ''}" data-type="${t.key}" aria-selected="${t.key === type.key}">${esc(t.label)}<span class="na-tn" data-n="${by[t.key].length}">${by[t.key].length}</span></button>`).join('')
+    if (na.rows) h += '<div class="na-types" role="tablist">' + NA_TYPES.map(t => `<button type="button" role="tab" class="na-type${t.key === type.key ? ' on' : ''}" data-type="${t.key}" aria-selected="${t.key === type.key}">${esc(t.label)}<span class="na-tn" data-n="${cnt(t)}">${cnt(t)}</span></button>`).join('')
       + (type.key === 'nodesc' ? `<label class="na-admin" title="Admin and accounting placeholders such as Project Management, Internal Labor, Expense and [DON'T TRACK TIME] tasks"><input type="checkbox"${na.admin ? ' checked' : ''}> Include admin tasks</label>` : '') + '</div>';
     const projCell = r => `<td><a class="na-num" data-go="proj" data-k="${esc(r.pk)}" href="${esc(urls.project(r.pk))}">${esc(r.num)}</a><div class="na-proj">${esc(r.proj)}</div></td>`;
     const dueCell = r => { const l = late(r.due); return `<td>${l > 0 ? `<span class="na-late">${esc(fmt(r.due))} · ${l}d late</span>` : `<span class="na-date">${esc(fmt(r.due))}</span>`}</td>`; };
     const label = r => esc((r.id ? r.id + ' - ' : '') + r.name);
     if (na.err) h += `<div class="na-msg na-err">${esc(na.err)}</div>`;
     else if (!na.rows) h += '<div class="na-msg">Loading…</div>';
+    else if (type.key === 'reply' && !na.convs) h += na.convErr ? `<div class="na-msg na-err">${esc(na.convErr)}</div>` : '<div class="na-msg">Loading conversations… this one takes a few seconds.</div>';
     else if (!rows.length) h += `<div class="na-msg">${esc(type.empty)}${pm ? ' on ' + esc(pm) + '’s projects' : ''}.</div>`;
     else if (type.key === 'review') h += `<div class="na-sub na-h">${esc(type.title)}. Earliest due first.</div>`
       + '<table><thead><tr><th>Project</th><th>Assignment</th><th>Assigned to</th><th>Project manager</th><th>Status</th><th>Plan complete</th><th class="na-r">% complete</th></tr></thead><tbody>'
       + rows.map(r => `<tr>${projCell(r)}<td><a data-go="asg" data-k="${esc(r.tuk)}" href="${esc(urls.assignment(r.tuk))}">${label(r)}</a></td>`
         + `<td>${esc(r.who || 'No one assigned')}</td><td>${esc(r.pm)}</td><td><span class="na-st">${esc(r.status)}</span></td>${dueCell(r)}<td class="na-r">${r.pct}%</td></tr>`).join('')
+      + '</tbody></table>';
+    else if (type.key === 'reply') h += `<div class="na-sub na-h">Started in the last ${NA_CONV_DAYS} days with no reply yet, oldest first. A subject starting with ✅ is treated as info only and left out.${na.convLoading ? ' Refreshing…' : ''}</div>`
+      + '<table><thead><tr><th>Project</th><th>Conversation</th><th>Started by</th><th>Project manager</th><th>Started</th><th class="na-r">Days waiting</th></tr></thead><tbody>'
+      + rows.map(r => { const d = late(r.due); return `<tr>${projCell(r)}<td><a data-go="conv" data-k="${esc(r.rk)}" href="${esc(urls.thread(r.rk))}">${esc(r.name)}</a>${r.task ? `<div class="na-proj">${esc(r.task)}</div>` : ''}</td>`
+        + `<td>${esc(r.who)}</td><td>${esc(r.pm)}</td><td><span class="na-date">${esc(fmt(r.due))}</span></td><td class="na-r${d >= 7 ? ' na-late' : ''}">${d}</td></tr>`; }).join('')
       + '</tbody></table>';
     else h += `<div class="na-sub na-h">${esc(type.title)}. Earliest due first. Open one and add what to do and what “done” looks like.</div>`
       + '<table><thead><tr><th>Project</th><th>Task</th><th>Assigned to</th><th>Project manager</th><th>Plan complete</th><th class="na-r">% complete</th></tr></thead><tbody>'
@@ -5714,7 +5751,7 @@
       const menu = first.parentElement;
       if (!menu.querySelector('button.uxa-na-tab')) {
         const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'btn-std text uxa-na-tab';
-        btn.title = 'Work on your projects that needs a nudge: waiting on review or blocked, and tasks with no description';
+        btn.title = 'Work on your projects that needs a nudge: waiting on review or blocked, tasks with no description, and conversations nobody has answered';
         btn.innerHTML = 'Needs attention<span class="uxa-na-n" data-n="…">…</span>';
         const tabs = menu.querySelectorAll('button[data-action~="tabSelected"]');
         tabs[tabs.length - 1].after(btn);
@@ -5727,7 +5764,7 @@
       // li in there (it opened an empty "Item List" page for ours).
       document.querySelectorAll('div.uxa-na-tab').forEach(e => e.remove());
       const row = document.createElement('div'); row.className = 'uxa-na-tab uxa-na-row'; row.setAttribute('role', 'button'); row.tabIndex = 0;
-      row.title = 'Work on your projects that needs a nudge: waiting on review or blocked, and tasks with no description';
+      row.title = 'Work on your projects that needs a nudge: waiting on review or blocked, tasks with no description, and conversations nobody has answered';
       row.innerHTML = '<span>Needs attention</span><span class="uxa-na-n" data-n="…">…</span>';
       list.after(row);
       row.addEventListener('click', toggle);
@@ -5746,12 +5783,12 @@
           if (!plainClick(e)) return;
           e.preventDefault();
           if (a.dataset.go === 'task') { try { sessionStorage.setItem(SS_KEY, String(a.dataset.tk)); } catch (err) {} openApp('projects.schedule.edit2', Number(a.dataset.k)); }
-          else openApp(a.dataset.go === 'asg' ? 'projects.production.assignment' : 'dashboards.project.dash', Number(a.dataset.k));
+          else openApp(a.dataset.go === 'asg' ? 'projects.production.assignment' : a.dataset.go === 'conv' ? 'projects.diary.thread' : 'dashboards.project.dash', Number(a.dataset.k));
           return;
         }
         const chip = e.target.closest('.na-type');
         if (chip) { na.type = chip.dataset.type; try { localStorage.setItem(NA_LS + '.type', na.type); } catch (err) {} naRender(); return; }
-        if (e.target.closest('.na-refresh')) naLoad();
+        if (e.target.closest('.na-refresh')) naLoad(true);
         else if (e.target.closest('.na-back')) naSetOpen(pg, false);
       });
       box.addEventListener('change', e => {
