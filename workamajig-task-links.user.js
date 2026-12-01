@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.109.0';
+  const VERSION = '0.110.0';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -5435,6 +5435,43 @@
     if (sp) sp.insertAdjacentElement('afterend', btn); else tb.appendChild(btn);
   }
 
+  // ---------- Side panels: dim the layers under the top one ----------
+  // Workamajig stacks panels that slide in from the right (page.child.open over page.base.open), all white, so nothing
+  // says which one is active. Every open layer below the top one gets one light scrim (the same black Workamajig uses
+  // behind its dialogs, at a lower strength so the layer underneath stays readable), and the top panel a deeper edge
+  // shadow. Close the top panel and the next one turns white again. Display only: the scrim takes no clicks, and each
+  // layer has its own, so layers never darken twice.
+  function panelFocusOn() { return true; }
+  function panelFocusPct() { return null; }
+  const PF_DEFAULT = 15;
+  let pfShown = null;
+  function ensurePfStyle() {
+    if (document.getElementById('uxa-pf-style')) return;
+    const st = document.createElement('style'); st.id = 'uxa-pf-style';
+    st.textContent = 'page[data-uxa-dim]::after{content:"";position:absolute;inset:0;border-radius:inherit;background:rgba(0,0,0,var(--uxa-pf,.15));' +
+      'pointer-events:none;z-index:2147483000}' +
+      'page[data-uxa-top]{box-shadow:-14px 0 36px rgba(10,14,25,.22),-1px 0 0 rgba(10,14,25,.10) !important}';
+    document.head.appendChild(st);
+  }
+  function panelFocusTick() {
+    const pc = document.getElementById('pageContainer');
+    if (!pc) return;
+    const on = panelFocusOn() && document.body.classList.contains('desktop');
+    const pgs = on ? [...pc.querySelectorAll(':scope > page.open')] : [];
+    const top = pgs.length > 1 ? pgs[pgs.length - 1] : null;      // one layer alone: nothing to tell apart
+    pc.querySelectorAll(':scope > page[data-uxa-dim],:scope > page[data-uxa-top]').forEach(p => {
+      if (!top || p === top || !pgs.includes(p)) p.removeAttribute('data-uxa-dim');
+      if (p !== top) p.removeAttribute('data-uxa-top');
+    });
+    if (!top) return;
+    ensurePfStyle();
+    const v = parseFloat(panelFocusPct());
+    const pct = isFinite(v) ? Math.max(0, Math.min(60, v)) : PF_DEFAULT;
+    if (pfShown !== pct) { pfShown = pct; document.documentElement.style.setProperty('--uxa-pf', String(pct / 100)); }
+    pgs.forEach(p => { if (p !== top && !p.hasAttribute('data-uxa-dim')) p.setAttribute('data-uxa-dim', '1'); });
+    if (!top.hasAttribute('data-uxa-top')) top.setAttribute('data-uxa-top', '1');
+  }
+
   // ---------- Side panels: expand to the full content area, and back ----------
   // Workamajig opens most things as a panel sliding in from the right (page.child.open: left:100%, a fixed width and an
   // inline translate3d(-<width>px)). On a wide window that leaves the panel squeezed while the page underneath sits idle.
@@ -6163,6 +6200,7 @@
     resourceScheduleTick();
     threadLinksTick();
     panelExpandTick();
+    panelFocusTick();
     headerFitTick();
     needsAttentionTick();
   }
