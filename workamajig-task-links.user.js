@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.107.0';
+  const VERSION = '0.107.1';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -5529,7 +5529,7 @@
   const NA_LIKE = ['%Review%', '%Block%', '%Feedback%'];
   const NA_TTL = 5 * 60 * 1000;
   const NA_CONV_TTL = 15 * 60 * 1000, NA_CONV_DAYS = 10;
-  const na = { rows: null, fix: null, flag: '', projects: null, ontime: false, convs: null, convAt: 0, convLoading: false, convErr: '', pmOf: new Map(), err: '', loading: false, at: 0, pm: null, type: null, admin: false, open: false, mode: 'tab' };
+  const na = { rows: null, fix: null, tasks: null, hrs: new Map(), hrsBusy: false, hrsLeft: 0, flag: '', projects: null, ontime: false, convs: null, convAt: 0, convLoading: false, convErr: '', pmOf: new Map(), err: '', loading: false, at: 0, pm: null, type: null, admin: false, open: false, mode: 'tab' };
   const naMe = () => String((window.System && System.user && System.user.userName) || '').trim();
   // The kinds of problem the list can show. More get added here (each needs rows + columns in naRender).
   const NA_TYPES = [
@@ -5556,6 +5556,50 @@
   const naRow = x => ({ tuk: x.TaskUserKeyPK, tk: x.TaskKey, pk: x.ProjectKey, num: String(x.ProjectNumber || '').trim(), proj: String(x.ProjectName || x.ProjectFullName || '').trim(),
     id: String(x.TaskID || '').trim(), name: String(x.TaskName || '').trim(), who: String(x.UserName || '').trim(), pm: String(x.Project_Manager || '').trim(),
     status: String(x.Assignment_Status || '').trim(), due: naDay(x.Assignment_Plan_Completion_Date || x.PlanComplete), pct: Math.round(+x.Assignment_Percentage_Complete || +x.PercComp || 0) });
+  // Flags for every open task -> na.fix (only the tasks that have at least one).
+  function naFixBuild() {
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    na.fix = (na.tasks || []).map(t => {
+      const f = [];
+      if (t.due && t.due < today) f.push('overdue');
+      if (t.asap && t.due && t.due.getTime() === today.getTime()) f.push('rolled');
+      if (!t.who) f.push('unassigned');
+      if (!(t.est > 0) && !(t.alloc > 0)) f.push('nohours');
+      if (t.actual > 0 && t.tpct === 0) f.push('notupdated');
+      if (!t.desc) f.push('nodesc');
+      if (/\[(Month|Insert|Add|Client|Date|Name|Yr|XX)/i.test(t.name)) f.push('template');
+      t.flags = f;
+      return t;
+    }).filter(t => t.flags.length).sort((a, b) => a.num.localeCompare(b.num) || a.id.localeCompare(b.id, undefined, { numeric: true }));
+  }
+  // "% complete not updated" needs the hours logged on the TASK. The assignments report only has hours per assignment, so
+  // time logged by someone who isn't assigned is invisible there. The project schedule has the task total
+  // (tasks[].TotalActualHours), one call per project. We only ask for projects that still have a 0% task showing no hours,
+  // for the chosen project manager, four at a time, and keep each answer for NA_CONV_TTL.
+  async function naLoadHours() {
+    if (na.hrsBusy || !na.tasks) return;
+    const pm = naScope().pm;
+    const want = [...new Set(na.tasks.filter(t => t.tpct === 0 && !(t.actual > 0) && (!pm || t.pm === pm)).map(t => String(t.pk)))]
+      .filter(pk => { const h = na.hrs.get(pk); return !h || Date.now() - h.at > NA_CONV_TTL; });
+    if (!want.length) return;
+    na.hrsBusy = true; na.hrsLeft = want.length; naRender();
+    const one = async pk => {
+      try {
+        const d = await call('Modules.Projects.Schedule', 'getSchedule', { projectKey: Number(pk), searchKeys: null, includeTransactions: false,
+          loadBucketDetail: false, application: SCHED_APP, performRecalc: false, fromNotification: false, origData: null });
+        const map = new Map();
+        (d.tasks || []).forEach(t => map.set(String(t.TaskKey), +t.TotalActualHours || +t.ActualHours || 0));
+        na.hrs.set(pk, { at: Date.now(), map });
+        (na.tasks || []).forEach(t => { if (String(t.pk) === pk && map.has(String(t.tk))) t.actual = Math.max(t.actual, map.get(String(t.tk))); });
+      } catch (e) { na.hrs.set(pk, { at: Date.now(), map: new Map() }); }   // don't hammer a project that fails
+      na.hrsLeft--;
+    };
+    const queue = want.slice();
+    await Promise.all([0, 1, 2, 3].map(async () => { while (queue.length) await one(queue.shift()); }));
+    na.hrsBusy = false; na.hrsLeft = 0;
+    naFixBuild(); naRender();
+    naLoadHours();                                              // the project manager may have changed meanwhile
+  }
   async function naRun(conditions) {
     const def = JSON.parse(JSON.stringify(await taskSearchDef()));
     const cols = def.columns && def.columns.children;
@@ -5597,19 +5641,9 @@
         const u = String(x.UserName || '').trim();
         if (u) { if (t.who.split(', ').indexOf(u) < 0) t.who = (t.who ? t.who + ', ' : '') + u; if (!t.tuk || open(x)) t.tuk = x.TaskUserKeyPK; }
       });
-      na.fix = [...tasks.values()].filter(t => !t.done && t.tpct < 100).map(t => {
-        t.pct = Math.round(t.tpct);
-        const f = [];
-        if (t.due && t.due < today) f.push('overdue');
-        if (t.asap && t.due && t.due.getTime() === today.getTime()) f.push('rolled');
-        if (!t.who) f.push('unassigned');
-        if (!(t.est > 0) && !(t.alloc > 0)) f.push('nohours');
-        if (t.actual > 0 && t.tpct === 0) f.push('notupdated');
-        if (!t.desc) f.push('nodesc');
-        if (/\[(Month|Insert|Add|Client|Date|Name|Yr|XX)/i.test(t.name)) f.push('template');
-        t.flags = f;
-        return t;
-      }).filter(t => t.flags.length).sort((a, b) => a.num.localeCompare(b.num) || a.id.localeCompare(b.id, undefined, { numeric: true }));
+      na.tasks = [...tasks.values()].filter(t => !t.done && t.tpct < 100);
+      na.tasks.forEach(t => { t.pct = Math.round(t.tpct); const h = na.hrs.get(String(t.pk)); if (h && h.map.has(String(t.tk))) t.actual = Math.max(t.actual, h.map.get(String(t.tk))); });
+      naFixBuild();
       // Timeline: one line per project that has assignments. Red = past its due date; Yellow = due within 7 days with
       // overdue open tasks; Green = on time (the dashboard's rule). Open / overdue tasks are counted per task, not per assignee.
       const t0 = new Date(); t0.setHours(0, 0, 0, 0);
@@ -5636,6 +5670,7 @@
     } catch (e) { na.err = (e && e.message) || String(e); }
     na.loading = false; naRender();
     if (!na.err && (force || !na.convs || Date.now() - na.convAt > NA_CONV_TTL)) naLoadConvs();
+    if (!na.err) { if (force) na.hrs.clear(); naLoadHours(); }
   }
   // Conversations waiting for a reply, by the team's rule: started in the last NA_CONV_DAYS days, no replies yet, and the
   // subject doesn't start with a check mark (their "info only, no reply needed" convention). One call returns every
@@ -5765,7 +5800,7 @@
       + rows.map(r => { const d = late(r.due); return `<tr>${projCell(r)}<td><a data-go="conv" data-k="${esc(r.rk)}" href="${esc(urls.thread(r.rk))}">${esc(r.name)}</a>${r.task ? `<div class="na-proj">${esc(r.task)}</div>` : ''}</td>`
         + `<td>${esc(r.who)}</td><td>${esc(r.pm)}</td><td><span class="na-date">${esc(fmt(r.due))}</span></td><td class="na-r${d >= 7 ? ' na-late' : ''}">${d}</td></tr>`; }).join('')
       + '</tbody></table>';
-    else h += `<div class="na-sub na-h">${esc(type.title)}, by project. Work it top to bottom; red labels first. Hover a label to see how to fix it.</div>`
+    else h += `<div class="na-sub na-h">${esc(type.title)}, by project. Work it top to bottom; red labels first. Hover a label to see how to fix it.${na.hrsBusy ? ` Checking logged hours on ${na.hrsLeft} project${na.hrsLeft === 1 ? '' : 's'}…` : ''}</div>`
       + '<table><thead><tr><th>Project</th><th>Task</th><th>Assigned to</th><th>Project manager</th><th>Plan complete</th><th>What to fix</th></tr></thead><tbody>'
       // With an assignee the assignment page is the quickest place to fix it; otherwise the schedule row.
       + rows.map(r => `<tr>${projCell(r)}<td>${r.tuk && r.who
@@ -5862,7 +5897,7 @@
         if (opt) { na[opt.dataset.opt] = e.target.checked; naRender(); return; }
         if (e.target.classList.contains('na-flagsel')) { na.flag = e.target.value; naRender(); return; }
         if (!e.target.classList.contains('na-pm')) return;
-        na.pm = e.target.value; try { localStorage.setItem(NA_LS, na.pm); } catch (err) {} naRender();
+        na.pm = e.target.value; try { localStorage.setItem(NA_LS, na.pm); } catch (err) {} naRender(); naLoadHours();
       });
       na.open = pg.hasAttribute('data-uxa-na');
     }
