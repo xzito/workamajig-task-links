@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.106.0';
+  const VERSION = '0.107.0';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -5529,18 +5529,28 @@
   const NA_LIKE = ['%Review%', '%Block%', '%Feedback%'];
   const NA_TTL = 5 * 60 * 1000;
   const NA_CONV_TTL = 15 * 60 * 1000, NA_CONV_DAYS = 10;
-  const na = { rows: null, nodesc: null, projects: null, ontime: false, convs: null, convAt: 0, convLoading: false, convErr: '', pmOf: new Map(), err: '', loading: false, at: 0, pm: null, type: null, admin: false, open: false, mode: 'tab' };
+  const na = { rows: null, fix: null, flag: '', projects: null, ontime: false, convs: null, convAt: 0, convLoading: false, convErr: '', pmOf: new Map(), err: '', loading: false, at: 0, pm: null, type: null, admin: false, open: false, mode: 'tab' };
   const naMe = () => String((window.System && System.user && System.user.userName) || '').trim();
   // The kinds of problem the list can show. More get added here (each needs rows + columns in naRender).
   const NA_TYPES = [
     { key: 'review', label: 'Waiting on review or blocked', title: 'Assignments waiting on review or blocked', empty: 'Nothing is waiting on review or blocked' },
-    { key: 'nodesc', label: 'No description', title: 'Open tasks with no description', empty: 'Every open task has a description' },
+    { key: 'fix', label: 'Fix list', title: 'Open tasks that are not set up or kept current', empty: 'No open task has anything to fix' },
     { key: 'reply', label: 'Waiting for a reply', title: 'Conversations waiting for a reply', empty: 'No conversation is waiting for a reply' },
     { key: 'timeline', label: 'Timeline', title: 'Projects past their due date or running late', empty: 'No project is past due or running late' }
   ];
   // Tasks a description isn't expected on: project admin / accounting placeholders. Hidden unless "Include admin tasks" is
   // ticked. These names follow the first customer's conventions; they belong in a portal setting once a second org needs it.
-  const NA_ADMIN = /\[DON'?T TRACK TIME\]|^\s*(expense\b|internal labor|labor contingency|value add|project management|project admin|project accounting|project setup|growth strategy)/i;
+  const NA_ADMIN = /\[?DON'?T TRACK TIME\]?|^\s*(expense\b|vendor expenses|internal labor|labor contingency|value add|recapture hours|project management|project admin|project accounting|project setup|growth strategy)/i;
+  // What can be wrong with an open task (the team dashboard's Fix list rules; `red` ones come first and are the urgent ones).
+  const NA_FLAGS = [
+    { key: 'overdue', label: 'Overdue', red: true, tip: 'The plan complete date has passed and the task isn’t done. Mark it 100% if it’s finished, or move the date to when it will really be done.' },
+    { key: 'rolled', label: 'Date rolled to today', red: true, tip: 'Set to “As Soon As Possible”, so its date keeps moving to today and it never shows as overdue. Give it a real date, or link it to the task it depends on.' },
+    { key: 'unassigned', label: 'No one assigned', red: true, tip: 'Nobody is assigned, so no one owns it. Assign the person doing the work.' },
+    { key: 'nohours', label: 'No hours planned', tip: 'No estimated hours and no allocated hours. Add allocated hours on the assignment.' },
+    { key: 'notupdated', label: '% complete not updated', tip: 'Time is logged but the task is still at 0%. Update % complete to where the work really is.' },
+    { key: 'nodesc', label: 'No description', tip: 'The description is empty. Add what to do and what “done” looks like.' },
+    { key: 'template', label: 'Template text left in name', tip: 'The name still has placeholder text like “[Month]”. Rename the task.' }
+  ];
   const naDay = v => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(v || '')); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null; };
   const naSort = (a, b) => ((a.due ? a.due.getTime() : Infinity) - (b.due ? b.due.getTime() : Infinity)) || a.num.localeCompare(b.num) || a.id.localeCompare(b.id, undefined, { numeric: true });
   const naRow = x => ({ tuk: x.TaskUserKeyPK, tk: x.TaskKey, pk: x.ProjectKey, num: String(x.ProjectNumber || '').trim(), proj: String(x.ProjectName || x.ProjectFullName || '').trim(),
@@ -5551,7 +5561,8 @@
     const cols = def.columns && def.columns.children;
     if (!cols || !cols.length) throw new Error('The Assignments view has no columns to build on.');
     const have = new Set(cols.map(c => c.name));
-    ['Assignment Status', 'Project Manager', 'Assignment Plan Completion Date', 'Assignment Percentage Complete', 'Task Description', 'Project Due Date'].forEach((n, i) => {
+    ['Assignment Status', 'Project Manager', 'Assignment Plan Completion Date', 'Assignment Percentage Complete', 'Task Description', 'Project Due Date',
+      'Allocated Hours', 'Actual Hours', 'Constraint', 'Task Plan Completion Date', 'Task Percentage Complete', 'Task Actual Completion Date'].forEach((n, i) => {
       if (!have.has(n)) cols.push(Object.assign({}, cols[0], { name: n, columnHeading: n, displayHeading: n, Key: String(900 + i), sortOrder: '0', sortDirection: '0', sortLabel: '', groupRows: '0', subTotal: '0' }));
     });
     def.conditions = { nodeName: 'conditions', children: conditions };
@@ -5572,16 +5583,33 @@
       // check (a blank-text condition is ignored server-side, so that one is filtered here).
       const [rev, all] = await Promise.all([naRun(like), naRun([])]);
       na.rows = rev.filter(x => x.TaskUserKeyPK && open(x)).map(naRow).sort(naSort);
-      // One line per TASK (a task can have several assignees): open leaf tasks whose description is blank.
+      // Fix list: one line per open leaf TASK (a task can have several assignees), with what is wrong with it.
+      const today = new Date(); today.setHours(0, 0, 0, 0);
       const tasks = new Map();
       all.forEach(x => {
-        if (!x.TaskKey || +x.TaskType === 1 || !open(x) || +x.PercComp >= 100) return;          // TaskType 1 = summary row
-        if (String(x.Task_Description || '').replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim()) return;
-        const t = tasks.get(x.TaskKey);
-        if (!t) tasks.set(x.TaskKey, Object.assign(naRow(x), { admin: NA_ADMIN.test(String(x.TaskName || '')) }));
-        else if (x.UserName && t.who.split(', ').indexOf(String(x.UserName).trim()) < 0) t.who = (t.who ? t.who + ', ' : '') + String(x.UserName).trim();
+        if (!x.TaskKey || +x.TaskType === 1) return;                                             // TaskType 1 = summary row
+        let t = tasks.get(x.TaskKey);
+        if (!t) tasks.set(x.TaskKey, t = Object.assign(naRow(x), { who: '', tuk: 0, alloc: 0, actual: 0, est: +x.TaskHours || 0,
+          tpct: +(x.Task_Percentage_Complete != null ? x.Task_Percentage_Complete : x.PercComp) || 0, done: !!x.Task_Actual_Completion_Date,
+          due: naDay(x.Task_Plan_Completion_Date || x.PlanComplete), asap: /as soon as possible/i.test(String(x.Constraint || '')),
+          desc: !!String(x.Task_Description || '').replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim(), admin: NA_ADMIN.test(String(x.TaskName || '')) }));
+        t.alloc += +x.Allocated_Hours || 0; t.actual += +x.Actual_Hours || 0;
+        const u = String(x.UserName || '').trim();
+        if (u) { if (t.who.split(', ').indexOf(u) < 0) t.who = (t.who ? t.who + ', ' : '') + u; if (!t.tuk || open(x)) t.tuk = x.TaskUserKeyPK; }
       });
-      na.nodesc = [...tasks.values()].sort(naSort);
+      na.fix = [...tasks.values()].filter(t => !t.done && t.tpct < 100).map(t => {
+        t.pct = Math.round(t.tpct);
+        const f = [];
+        if (t.due && t.due < today) f.push('overdue');
+        if (t.asap && t.due && t.due.getTime() === today.getTime()) f.push('rolled');
+        if (!t.who) f.push('unassigned');
+        if (!(t.est > 0) && !(t.alloc > 0)) f.push('nohours');
+        if (t.actual > 0 && t.tpct === 0) f.push('notupdated');
+        if (!t.desc) f.push('nodesc');
+        if (/\[(Month|Insert|Add|Client|Date|Name|Yr|XX)/i.test(t.name)) f.push('template');
+        t.flags = f;
+        return t;
+      }).filter(t => t.flags.length).sort((a, b) => a.num.localeCompare(b.num) || a.id.localeCompare(b.id, undefined, { numeric: true }));
       // Timeline: one line per project that has assignments. Red = past its due date; Yellow = due within 7 days with
       // overdue open tasks; Green = on time (the dashboard's rule). Open / overdue tasks are counted per task, not per assignee.
       const t0 = new Date(); t0.setHours(0, 0, 0, 0);
@@ -5635,7 +5663,7 @@
   }
   // Which PM's projects to show: the saved choice, else you when you manage any of these projects, else everyone.
   function naScope() {
-    const lists = { review: na.rows || [], nodesc: (na.nodesc || []).filter(r => na.admin || !r.admin), reply: na.convs || [],
+    const lists = { review: na.rows || [], fix: (na.fix || []).filter(r => (na.admin || !r.admin) && (!na.flag || r.flags.indexOf(na.flag) >= 0)), reply: na.convs || [],
       timeline: (na.projects || []).filter(r => na.ontime || r.st === 'Red' || r.st === 'Yellow') };
     const pms = new Map();
     // Counts are problems only: an on-time project shown by the "Show on-time projects" box is listed but not counted.
@@ -5643,7 +5671,7 @@
     Object.values(lists).forEach(l => l.forEach(r => pms.set(r.pm, (pms.get(r.pm) || 0) + (prob(r) ? 1 : 0))));
     if (na.pm === null && na.rows) {   // only once the data is in, or "you" is never found
       let s = null; try { s = localStorage.getItem(NA_LS); } catch (e) {} na.pm = s !== null ? s : (pms.has(naMe()) ? naMe() : ''); }
-    if (na.type === null) { let s = null; try { s = localStorage.getItem(NA_LS + '.type'); } catch (e) {} na.type = NA_TYPES.some(t => t.key === s) ? s : 'review'; }
+    if (na.type === null) { let s = null; try { s = localStorage.getItem(NA_LS + '.type'); } catch (e) {} if (s === 'nodesc') { s = 'fix'; na.flag = 'nodesc'; } na.type = NA_TYPES.some(t => t.key === s) ? s : 'review'; }
     const pm = na.pm && pms.has(na.pm) ? na.pm : '';
     const by = {}, n = {}; let total = 0;
     NA_TYPES.forEach(t => { by[t.key] = lists[t.key].filter(r => !pm || r.pm === pm); n[t.key] = by[t.key].filter(prob).length; total += n[t.key]; });
@@ -5680,9 +5708,15 @@
       + '#uxa-na .na-type{font:inherit;display:inline-flex;align-items:center;gap:7px;padding:6px 12px;border:1px solid #d0d0d0;border-radius:16px;background:#fff;color:#334;cursor:pointer}'
       + '#uxa-na .na-type:hover{background:#f4f5f7}#uxa-na .na-type.on{background:#2b2f36;border-color:#2b2f36;color:#fff}'
       + '#uxa-na .na-tn{min-width:16px;padding:1px 6px;border-radius:9px;background:#d9342b;color:#fff;font-weight:600;font-size:11px;line-height:14px;text-align:center}#uxa-na .na-tn[data-n="0"],#uxa-na .na-tn[data-n="…"]{background:#c9ccd3}'
-      + '#uxa-na .na-admin{display:inline-flex;align-items:center;gap:6px;margin-left:8px;color:#556;font-size:12px;cursor:pointer}#uxa-na .na-admin input{-webkit-appearance:checkbox;appearance:auto;opacity:1;display:inline-block;position:static;width:14px;height:14px;margin:0;flex:none}#uxa-na .na-h{margin:0 0 8px}#uxa-na .na-pill{display:inline-block;padding:1px 9px;border-radius:10px;border:1px solid;font-weight:600;font-size:12px;white-space:nowrap}#uxa-na .na-pill.Red{color:#b3261e;border-color:#b3261e;background:#fdecea}#uxa-na .na-pill.Yellow{color:#8a5a00;border-color:#c79a2b;background:#fff6dd}#uxa-na .na-pill.Green{color:#1f6f2b;border-color:#3c8f48;background:#eaf6ec}#uxa-na .na-pill.None{color:#667;border-color:#c9ccd3;background:#f4f5f7}#uxa-na .na-none{color:#a3261e}'
+      + '#uxa-na .na-admin{display:inline-flex;align-items:center;gap:6px;margin-left:8px;color:#556;font-size:12px;cursor:pointer}#uxa-na .na-admin input{-webkit-appearance:checkbox;appearance:auto;opacity:1;display:inline-block;position:static;width:14px;height:14px;margin:0;flex:none}#uxa-na .na-flag{display:inline-block;margin:0 5px 4px 0;padding:2px 8px;border-radius:10px;background:#eceef1;color:#333;font-size:12px;white-space:nowrap;cursor:help}#uxa-na .na-flag.red{background:#fdecea;color:#a3261e}#uxa-na .na-types select{font-size:12px;padding:5px 8px}#uxa-na .na-h{margin:0 0 8px}#uxa-na .na-pill{display:inline-block;padding:1px 9px;border-radius:10px;border:1px solid;font-weight:600;font-size:12px;white-space:nowrap}#uxa-na .na-pill.Red{color:#b3261e;border-color:#b3261e;background:#fdecea}#uxa-na .na-pill.Yellow{color:#8a5a00;border-color:#c79a2b;background:#fff6dd}#uxa-na .na-pill.Green{color:#1f6f2b;border-color:#3c8f48;background:#eaf6ec}#uxa-na .na-pill.None{color:#667;border-color:#c9ccd3;background:#f4f5f7}#uxa-na .na-none{color:#a3261e}'
       + '#uxa-na .na-msg{padding:28px 10px;color:#667}#uxa-na .na-err{color:#a3261e}';
     (document.head || document.documentElement).appendChild(s);
+  }
+  // Fix list: narrow to one kind of flag. Counts follow the chosen project manager and the admin-tasks box.
+  function naFlagSelect(pm) {
+    const base = (na.fix || []).filter(r => (na.admin || !r.admin) && (!pm || r.pm === pm));
+    return `<select class="na-flagsel" aria-label="Flag"><option value="">All flags (${base.length})</option>`
+      + NA_FLAGS.map(f => `<option value="${f.key}"${f.key === na.flag ? ' selected' : ''}>${esc(f.label)} (${base.filter(r => r.flags.indexOf(f.key) >= 0).length})</option>`).join('') + '</select>';
   }
   function naRender() {
     const btn = document.querySelector('.uxa-na-tab');
@@ -5705,7 +5739,7 @@
     const cnt = t => (t.key === 'reply' && !na.convs ? '…' : counts[t.key]);
     // What kind of problem to look at: one chip per type, each with its count for the chosen project manager.
     if (na.rows) h += '<div class="na-types" role="tablist">' + NA_TYPES.map(t => `<button type="button" role="tab" class="na-type${t.key === type.key ? ' on' : ''}" data-type="${t.key}" aria-selected="${t.key === type.key}">${esc(t.label)}<span class="na-tn" data-n="${cnt(t)}">${cnt(t)}</span></button>`).join('')
-      + (type.key === 'nodesc' ? `<label class="na-admin" data-opt="admin" title="Admin and accounting placeholders such as Project Management, Internal Labor, Expense and [DON'T TRACK TIME] tasks"><input type="checkbox"${na.admin ? ' checked' : ''}> Include admin tasks</label>` : '')
+      + (type.key === 'fix' ? naFlagSelect(pm) + `<label class="na-admin" data-opt="admin" title="Admin and accounting placeholders such as Project Management, Internal Labor, Expense and [DON'T TRACK TIME] tasks"><input type="checkbox"${na.admin ? ' checked' : ''}> Include admin tasks</label>` : '')
       + (type.key === 'timeline' ? `<label class="na-admin" data-opt="ontime" title="Also list projects that are on time or have no due date"><input type="checkbox"${na.ontime ? ' checked' : ''}> Show on-time projects</label>` : '') + '</div>';
     const projCell = r => `<td><a class="na-num" data-go="proj" data-k="${esc(r.pk)}" href="${esc(urls.project(r.pk))}">${esc(r.num)}</a><div class="na-proj">${esc(r.proj)}</div></td>`;
     const dueCell = r => { const l = late(r.due); return `<td>${l > 0 ? `<span class="na-late">${esc(fmt(r.due))} · ${l}d late</span>` : `<span class="na-date">${esc(fmt(r.due))}</span>`}</td>`; };
@@ -5731,13 +5765,14 @@
       + rows.map(r => { const d = late(r.due); return `<tr>${projCell(r)}<td><a data-go="conv" data-k="${esc(r.rk)}" href="${esc(urls.thread(r.rk))}">${esc(r.name)}</a>${r.task ? `<div class="na-proj">${esc(r.task)}</div>` : ''}</td>`
         + `<td>${esc(r.who)}</td><td>${esc(r.pm)}</td><td><span class="na-date">${esc(fmt(r.due))}</span></td><td class="na-r${d >= 7 ? ' na-late' : ''}">${d}</td></tr>`; }).join('')
       + '</tbody></table>';
-    else h += `<div class="na-sub na-h">${esc(type.title)}. Earliest due first. Open one and add what to do and what “done” looks like.</div>`
-      + '<table><thead><tr><th>Project</th><th>Task</th><th>Assigned to</th><th>Project manager</th><th>Plan complete</th><th class="na-r">% complete</th></tr></thead><tbody>'
-      // With an assignee the assignment page is the quickest place to write the description; otherwise the schedule row.
+    else h += `<div class="na-sub na-h">${esc(type.title)}, by project. Work it top to bottom; red labels first. Hover a label to see how to fix it.</div>`
+      + '<table><thead><tr><th>Project</th><th>Task</th><th>Assigned to</th><th>Project manager</th><th>Plan complete</th><th>What to fix</th></tr></thead><tbody>'
+      // With an assignee the assignment page is the quickest place to fix it; otherwise the schedule row.
       + rows.map(r => `<tr>${projCell(r)}<td>${r.tuk && r.who
           ? `<a data-go="asg" data-k="${esc(r.tuk)}" href="${esc(urls.assignment(r.tuk))}">${label(r)}</a>`
           : `<a data-go="task" data-k="${esc(r.pk)}" data-tk="${esc(r.tk)}" href="${esc(urls.task(r.pk, r.tk))}">${label(r)}</a>`}</td>`
-        + `<td>${r.who ? esc(r.who) : '<span class="na-none">No one assigned</span>'}</td><td>${esc(r.pm)}</td>${dueCell(r)}<td class="na-r">${r.pct}%</td></tr>`).join('')
+        + `<td>${esc(r.who)}</td><td>${esc(r.pm)}</td>${dueCell(r)}`
+        + `<td>${NA_FLAGS.filter(f => r.flags.indexOf(f.key) >= 0).map(f => `<span class="na-flag${f.red ? ' red' : ''}" title="${esc(f.tip)}">${esc(f.label)}</span>`).join('')}</td></tr>`).join('')
       + '</tbody></table>';
     if (box.dataset.h !== h) { box.innerHTML = h; box.dataset.h = h; }
   }
@@ -5782,7 +5817,7 @@
       const menu = first.parentElement;
       if (!menu.querySelector('button.uxa-na-tab')) {
         const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'btn-std text uxa-na-tab';
-        btn.title = 'Work on your projects that needs a nudge: waiting on review or blocked, tasks with no description, and conversations nobody has answered';
+        btn.title = 'Work on your projects that needs a nudge: waiting on review or blocked, tasks to fix, unanswered conversations, and late projects';
         btn.innerHTML = 'Needs attention<span class="uxa-na-n" data-n="…">…</span>';
         const tabs = menu.querySelectorAll('button[data-action~="tabSelected"]');
         tabs[tabs.length - 1].after(btn);
@@ -5795,7 +5830,7 @@
       // li in there (it opened an empty "Item List" page for ours).
       document.querySelectorAll('div.uxa-na-tab').forEach(e => e.remove());
       const row = document.createElement('div'); row.className = 'uxa-na-tab uxa-na-row'; row.setAttribute('role', 'button'); row.tabIndex = 0;
-      row.title = 'Work on your projects that needs a nudge: waiting on review or blocked, tasks with no description, and conversations nobody has answered';
+      row.title = 'Work on your projects that needs a nudge: waiting on review or blocked, tasks to fix, unanswered conversations, and late projects';
       row.innerHTML = '<span>Needs attention</span><span class="uxa-na-n" data-n="…">…</span>';
       list.after(row);
       row.addEventListener('click', toggle);
@@ -5825,6 +5860,7 @@
       box.addEventListener('change', e => {
         const opt = e.target.closest('.na-admin');
         if (opt) { na[opt.dataset.opt] = e.target.checked; naRender(); return; }
+        if (e.target.classList.contains('na-flagsel')) { na.flag = e.target.value; naRender(); return; }
         if (!e.target.classList.contains('na-pm')) return;
         na.pm = e.target.value; try { localStorage.setItem(NA_LS, na.pm); } catch (err) {} naRender();
       });
