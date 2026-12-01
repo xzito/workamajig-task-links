@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.107.1';
+  const VERSION = '0.108.0';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -5538,9 +5538,20 @@
     { key: 'reply', label: 'Waiting for a reply', title: 'Conversations waiting for a reply', empty: 'No conversation is waiting for a reply' },
     { key: 'timeline', label: 'Timeline', title: 'Projects past their due date or running late', empty: 'No project is past due or running late' }
   ];
-  // Tasks a description isn't expected on: project admin / accounting placeholders. Hidden unless "Include admin tasks" is
-  // ticked. These names follow the first customer's conventions; they belong in a portal setting once a second org needs it.
-  const NA_ADMIN = /\[?DON'?T TRACK TIME\]?|^\s*(expense\b|vendor expenses|internal labor|labor contingency|value add|recapture hours|project management|project admin|project accounting|project setup|growth strategy)/i;
+  // Tasks the Fix list skips: project admin / accounting placeholders that never need a description, hours or an assignee.
+  // The list is a company setting in the portal (Features > Needs attention on Today > "Admin task names to skip"); the
+  // extension build rewrites naAdminNames() to read it. Comma-separated names: a task is skipped when its name STARTS with
+  // one; a leading * matches anywhere. null = no saved setting -> the default below (the same text the portal shows).
+  const NA_ADMIN_DEFAULT = "Project Management, Growth Strategy, Project Accounting, Project Setup, Project Admin, Internal Labor, Labor Contingency, Value Add, Expense, Vendor Expenses, Recapture Hours, *DON'T TRACK TIME";
+  function naAdminNames() { return null; }
+  let naAdminCache = { raw: null, list: [] };
+  function naIsAdmin(name) {
+    const set = naAdminNames();
+    const raw = set == null ? NA_ADMIN_DEFAULT : set;
+    if (naAdminCache.raw !== raw) naAdminCache = { raw, list: raw.split(',').map(x => x.trim().toLowerCase()).filter(Boolean).map(x => x[0] === '*' ? { any: x.slice(1).trim() } : { start: x }).filter(x => x.any || x.start) };
+    const n = String(name || '').trim().toLowerCase();
+    return naAdminCache.list.some(x => x.any ? n.indexOf(x.any) >= 0 : n.indexOf(x.start) === 0);
+  }
   // What can be wrong with an open task (the team dashboard's Fix list rules; `red` ones come first and are the urgent ones).
   const NA_FLAGS = [
     { key: 'overdue', label: 'Overdue', red: true, tip: 'The plan complete date has passed and the task isn’t done. Mark it 100% if it’s finished, or move the date to when it will really be done.' },
@@ -5636,7 +5647,7 @@
         if (!t) tasks.set(x.TaskKey, t = Object.assign(naRow(x), { who: '', tuk: 0, alloc: 0, actual: 0, est: +x.TaskHours || 0,
           tpct: +(x.Task_Percentage_Complete != null ? x.Task_Percentage_Complete : x.PercComp) || 0, done: !!x.Task_Actual_Completion_Date,
           due: naDay(x.Task_Plan_Completion_Date || x.PlanComplete), asap: /as soon as possible/i.test(String(x.Constraint || '')),
-          desc: !!String(x.Task_Description || '').replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim(), admin: NA_ADMIN.test(String(x.TaskName || '')) }));
+          desc: !!String(x.Task_Description || '').replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim() }));
         t.alloc += +x.Allocated_Hours || 0; t.actual += +x.Actual_Hours || 0;
         const u = String(x.UserName || '').trim();
         if (u) { if (t.who.split(', ').indexOf(u) < 0) t.who = (t.who ? t.who + ', ' : '') + u; if (!t.tuk || open(x)) t.tuk = x.TaskUserKeyPK; }
@@ -5698,7 +5709,7 @@
   }
   // Which PM's projects to show: the saved choice, else you when you manage any of these projects, else everyone.
   function naScope() {
-    const lists = { review: na.rows || [], fix: (na.fix || []).filter(r => (na.admin || !r.admin) && (!na.flag || r.flags.indexOf(na.flag) >= 0)), reply: na.convs || [],
+    const lists = { review: na.rows || [], fix: (na.fix || []).filter(r => (na.admin || !naIsAdmin(r.name)) && (!na.flag || r.flags.indexOf(na.flag) >= 0)), reply: na.convs || [],
       timeline: (na.projects || []).filter(r => na.ontime || r.st === 'Red' || r.st === 'Yellow') };
     const pms = new Map();
     // Counts are problems only: an on-time project shown by the "Show on-time projects" box is listed but not counted.
@@ -5749,7 +5760,7 @@
   }
   // Fix list: narrow to one kind of flag. Counts follow the chosen project manager and the admin-tasks box.
   function naFlagSelect(pm) {
-    const base = (na.fix || []).filter(r => (na.admin || !r.admin) && (!pm || r.pm === pm));
+    const base = (na.fix || []).filter(r => (na.admin || !naIsAdmin(r.name)) && (!pm || r.pm === pm));
     return `<select class="na-flagsel" aria-label="Flag"><option value="">All flags (${base.length})</option>`
       + NA_FLAGS.map(f => `<option value="${f.key}"${f.key === na.flag ? ' selected' : ''}>${esc(f.label)} (${base.filter(r => r.flags.indexOf(f.key) >= 0).length})</option>`).join('') + '</select>';
   }
@@ -5774,7 +5785,7 @@
     const cnt = t => (t.key === 'reply' && !na.convs ? '…' : counts[t.key]);
     // What kind of problem to look at: one chip per type, each with its count for the chosen project manager.
     if (na.rows) h += '<div class="na-types" role="tablist">' + NA_TYPES.map(t => `<button type="button" role="tab" class="na-type${t.key === type.key ? ' on' : ''}" data-type="${t.key}" aria-selected="${t.key === type.key}">${esc(t.label)}<span class="na-tn" data-n="${cnt(t)}">${cnt(t)}</span></button>`).join('')
-      + (type.key === 'fix' ? naFlagSelect(pm) + `<label class="na-admin" data-opt="admin" title="Admin and accounting placeholders such as Project Management, Internal Labor, Expense and [DON'T TRACK TIME] tasks"><input type="checkbox"${na.admin ? ' checked' : ''}> Include admin tasks</label>` : '')
+      + (type.key === 'fix' ? naFlagSelect(pm) + `<label class="na-admin" data-opt="admin" title="Tasks your company skips here, such as project admin and accounting placeholders. The list is set in the MagicusPM portal, on the Features page."><input type="checkbox"${na.admin ? ' checked' : ''}> Include admin tasks</label>` : '')
       + (type.key === 'timeline' ? `<label class="na-admin" data-opt="ontime" title="Also list projects that are on time or have no due date"><input type="checkbox"${na.ontime ? ' checked' : ''}> Show on-time projects</label>` : '') + '</div>';
     const projCell = r => `<td><a class="na-num" data-go="proj" data-k="${esc(r.pk)}" href="${esc(urls.project(r.pk))}">${esc(r.num)}</a><div class="na-proj">${esc(r.proj)}</div></td>`;
     const dueCell = r => { const l = late(r.due); return `<td>${l > 0 ? `<span class="na-late">${esc(fmt(r.due))} · ${l}d late</span>` : `<span class="na-date">${esc(fmt(r.due))}</span>`}</td>`; };
