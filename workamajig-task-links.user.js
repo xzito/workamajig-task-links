@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.108.0';
+  const VERSION = '0.108.1';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -5506,6 +5506,13 @@
         pg.removeAttribute('data-uxa-wide');
         return;
       }
+      const wide = !!st[pg.dataset.aid || ''];
+      // A narrow panel with a long title has no room for one more button: the header would grow past the panel and
+      // drag the form with it, pushing the fields under the right edge. Leave such a panel alone (until its title changes).
+      const h1 = pg.querySelector(':scope > header h1:not(.bind-hidden)');
+      const title = h1 ? h1.textContent : '';
+      if (!wide && pg.uxaPxSkip != null && pg.uxaPxSkip === title) return;
+      pg.uxaPxSkip = null;
       if (!pg.uxaPxBtn || !pg.uxaPxBtn.isConnected || pg.uxaPxBtn.nextElementSibling !== x) {
         const b = pg.uxaPxBtn || document.createElement('button');
         b.type = 'button'; b.className = 'uxa-px';
@@ -5513,7 +5520,14 @@
         pg.uxaPxBtn = b;
         x.parentElement.insertBefore(b, x);
       }
-      pxApply(pg, !!st[pg.dataset.aid || '']);
+      if (!wide && pg.scrollWidth > pg.clientWidth + 1) {
+        pg.uxaPxBtn.remove();
+        if (pg.scrollWidth <= pg.clientWidth + 1) {   // the button was the cause
+          pg.uxaPxSkip = title; pg.removeAttribute('data-uxa-wide'); return;
+        }
+        x.parentElement.insertBefore(pg.uxaPxBtn, x);  // it overflows anyway: not ours to fix
+      }
+      pxApply(pg, wide);
     });
   }
 
