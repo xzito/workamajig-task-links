@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.114.1';
+  const VERSION = '0.115.0';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -1713,6 +1713,33 @@
     };
     await schedSave(projectKey, project, sched, tasksUpd, [row], [], [userKey]);
     return { taskKey, created };
+  }
+  // Put a person into an EMPTY role slot: an assignment row that has a service (role) but no user, which is how a
+  // schedule template leaves "someone from Growth Strategy" on a task. The slot's own row is updated in place (UserKey,
+  // name, initials, optionally Hours), so its service, status, dates and any hours already planned stay; the user's key
+  // goes in addedAssignments so they join the project team, as when adding an assignment. Refuses a slot that someone
+  // has taken meanwhile, and a person who is already on the task.
+  async function fillAssignmentSlot(projectKey, taskUserKey, userKey, userName, hours) {
+    projectKey = Number(projectKey); taskUserKey = Number(taskUserKey); userKey = Number(userKey);
+    if (!(userKey > 0)) throw new Error('no person selected');
+    if (hours != null && (!isFinite(Number(hours)) || Number(hours) < 0)) throw new Error('enter a number of hours (0 or more)');
+    const init = await call('Modules.Projects.Schedule', 'initSchedule', { loaded: true, ProjectKey: projectKey });
+    const project = init.project;
+    if (!project || !project.ProjectKey) throw new Error('could not load the project');
+    if (project.ScheduleLockedByKey) throw new Error('the schedule is currently locked for editing');
+    const sched = await schedRead(projectKey);
+    const tu = (sched.projectTaskUserData || []).find(x => x.TaskUserKey === taskUserKey);
+    if (!tu) throw new Error('this slot no longer exists; reload');
+    if (Number(tu.UserKey) > 0) throw new Error('someone was already put in this slot; reload');
+    if ((sched.projectTaskUserData || []).some(x => x.TaskKey === tu.TaskKey && Number(x.UserKey) === userKey)) throw new Error((userName || 'This person') + ' is already assigned to that task');
+    const u = (sched.users || []).find(x => x.UserKey === userKey) || {};
+    const name = String(u.UserName || userName || '').trim();
+    tu.UserKey = userKey; tu.UserName = name;
+    tu.Initials = u.Initials || name.split(/\s+/).map(w => w[0] || '').join('').toUpperCase();
+    if (hours != null) tu.Hours = Number(hours);
+    tu.rowstate = 'US';
+    await schedSave(projectKey, project, sched, [], [], [tu], [userKey]);
+    return { taskKey: tu.TaskKey, service: tu.ServiceDescription || '' };
   }
   // Move an assignment to a new date span. If it is the task's only assignment and carries no dates of its own, the
   // TASK moves (the assignment follows it, as it did before). Otherwise the assignment gets its own dates and the task's
@@ -5753,6 +5780,7 @@
         const u = String(x.UserName || '').trim();
         // Each assignment's own status (people on one task can be at different ones).
         if (x.TaskUserKeyPK) t.sts.push({ u, s: String(x.Assignment_Status || '').trim() });
+        if (x.TaskUserKeyPK && !u && open(x) && !t.slot) { t.slot = x.TaskUserKeyPK; t.slotHours = +x.Allocated_Hours || 0; }   // an empty role slot to fill
         if (u) { if (t.who.split(', ').indexOf(u) < 0) t.who = (t.who ? t.who + ', ' : '') + u; if (!t.tuk || open(x)) t.tuk = x.TaskUserKeyPK; }
       });
       na.tasks = [...tasks.values()].filter(t => !t.done && t.tpct < 100);
@@ -5866,7 +5894,7 @@
       + '#uxa-na .na-tn{min-width:16px;padding:1px 6px;border-radius:9px;background:#d9342b;color:#fff;font-weight:600;font-size:11px;line-height:14px;text-align:center}#uxa-na .na-tn[data-n="0"],#uxa-na .na-tn[data-n="…"]{background:#c9ccd3}'
       + '#uxa-na .na-admin{display:inline-flex;align-items:center;gap:6px;margin-left:8px;color:#556;font-size:12px;cursor:pointer}#uxa-na .na-admin input{-webkit-appearance:checkbox;appearance:auto;opacity:1;display:inline-block;position:static;width:14px;height:14px;margin:0;flex:none}#uxa-na button.na-fix{border:0;font-family:inherit;font-size:12px;font-weight:400;line-height:inherit;height:auto;min-height:0;min-width:0;padding:2px 8px;margin:0 5px 4px 0;border-radius:10px;display:inline-block;text-transform:none;letter-spacing:normal;box-shadow:none;cursor:pointer}#uxa-na button.na-fix:hover{box-shadow:0 0 0 1.5px currentColor inset}'
       + '#uxa-na-pop{position:fixed;z-index:2147483600;width:340px;box-sizing:border-box;background:#fff;border:1px solid #d5d7dc;border-radius:12px;box-shadow:0 12px 34px rgba(15,20,35,.22);padding:14px 16px;font:13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#222}'
-      + '#uxa-na-pop .p-h{font-size:15px;font-weight:600}#uxa-na-pop .p-t{color:#667;font-size:12px;margin:2px 0 10px}#uxa-na-pop label{display:block;font-size:12px;color:#556;margin-bottom:8px}'
+      + '#uxa-na-pop .p-h{font-size:15px;font-weight:600}#uxa-na-pop .p-t{color:#667;font-size:12px;margin:2px 0 10px}#uxa-na-pop .p-n{font-size:12px;color:#445;background:#f3f5f8;border-radius:7px;padding:6px 8px;margin-bottom:8px}#uxa-na-pop label{display:block;font-size:12px;color:#556;margin-bottom:8px}'
       + '#uxa-na-pop textarea,#uxa-na-pop select,#uxa-na-pop input{display:block;width:100%;box-sizing:border-box;margin-top:3px;padding:6px 8px;border:1px solid #b9bcc4;border-radius:7px;background:#fff;color:#222;font:inherit;opacity:1;position:static;height:auto;-webkit-appearance:auto;appearance:auto}'
       + '#uxa-na-pop textarea{resize:vertical;min-height:90px}#uxa-na-pop .p-msg{color:#b3261e;font-size:12px;min-height:16px;margin:2px 0 6px}#uxa-na-pop .p-b{display:flex;gap:8px}'
       + '#uxa-na-pop button{padding:6px 14px;border-radius:8px;border:1px solid #b9bcc4;background:#fff;color:#222;font:inherit;cursor:pointer}#uxa-na-pop .p-save{background:#1f2430;border-color:#1f2430;color:#fff}#uxa-na-pop button:disabled{opacity:.6;cursor:default}'
@@ -6056,15 +6084,15 @@
   // Every save goes through the same functions the project board's task popup uses (saveTaskDescription, addAssignment,
   // saveAssignmentHours, saveTaskDueDate, saveAssignmentPercComp), so the writes are the proven ones. After a save the
   // row is updated in memory and the label drops off; nothing is reloaded.
-  //   No description -> type one.   No one assigned -> person + planned hours (tasks with no assignment at all; an
-  //   empty role slot is still filled on the schedule).   No hours planned -> hours on the assignment (or assign first).
+  //   No description -> type one.   No one assigned -> person + planned hours (a new assignment when the task has
+  //   none; fillAssignmentSlot when it has an empty role slot).   No hours planned -> hours on the assignment (or assign first).
   //   Overdue -> new due date.   % complete not updated -> percent on the assignment.
   const NA_FIX_TITLE = { nodesc: 'Add a description', unassigned: 'Assign someone', nohours: 'Plan the hours', overdue: 'Change the due date', notupdated: 'Update % complete' };
   function naCanFix(r, key) {
     if (!NA_FIX_TITLE[key]) return false;
     const slots = !!(r.sts && r.sts.length);
-    if (key === 'unassigned') return !slots;
-    if (key === 'nohours') return !!r.tuk || !slots;
+    if (key === 'unassigned') return !slots || !!r.slot;           // no assignment at all, or an empty role slot to fill
+    if (key === 'nohours') return !!r.tuk || !slots || !!r.slot;
     if (key === 'notupdated') return !!r.tuk;
     return true;
   }
@@ -6082,8 +6110,9 @@
     const today = naYmd(new Date());
     const fields = {
       nodesc: '<textarea class="f-desc" rows="6" placeholder="What needs to be done, and what does done look like?"></textarea>',
-      unassigned: '<label>Person<select class="f-user"><option value="">Loading people…</option></select></label>'
-        + '<label>Planned hours<input class="f-hours" type="number" min="0" step="0.25" value="1"></label>',
+      unassigned: (r.slot ? '<div class="p-n">Fills the open role slot on this task.</div>' : '')
+        + '<label>Person<select class="f-user"><option value="">Loading people…</option></select></label>'
+        + `<label>Planned hours<input class="f-hours" type="number" min="0" step="0.25" value="${r.slot && r.slotHours > 0 ? r.slotHours : 1}"></label>`,
       nohours: `<label>Planned hours${r.who ? ' for ' + esc(r.who.split(',')[0]) : ''}<input class="f-hours" type="number" min="0" step="0.25" value="1"></label>`,
       overdue: `<label>New due date<input class="f-date" type="date" value="${today}" min="${today}"></label>`,
       notupdated: `<label>% complete (${Math.round(r.actual * 100) / 100}h logged so far)<input class="f-pct" type="number" min="1" max="100" step="1" value=""></label>`
@@ -6116,7 +6145,12 @@
           if (!(uk > 0)) return msg('Choose a person.');
           if (!isFinite(hours) || hours < 0 || q('.f-hours').value === '') return msg('Enter the planned hours (0 or more).');
           const name = sel.options[sel.selectedIndex].textContent, day = r.due ? naYmd(r.due) : today;
-          done = async () => {
+          done = r.slot ? async () => {
+            const slot = r.slot;
+            await fillAssignmentSlot(r.pk, slot, uk, name, hours);
+            r.who = name; r.alloc = Math.max(0, r.alloc - (r.slotHours || 0)) + hours; r.tuk = slot; r.slot = 0;
+            const e = (r.sts || []).find(a => !a.u); if (e) e.u = name;
+          } : async () => {
             await addAssignment(r.pk, { taskKey: r.tk }, uk, name, hours, day, day);
             r.who = name; r.alloc = hours; r.bare = false; if (!r.due) r.due = naDay(day);
             const h = na.hrs.get(String(r.pk)); if (h && h.bare) h.bare = h.bare.filter(x => String(x.tk) !== String(r.tk));
