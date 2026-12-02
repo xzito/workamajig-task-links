@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.113.0';
+  const VERSION = '0.114.0';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -5605,6 +5605,19 @@
   // one; a leading * matches anywhere. null = no saved setting -> the default below (the same text the portal shows).
   const NA_ADMIN_DEFAULT = "Project Management, Growth Strategy, Project Accounting, Project Setup, Project Admin, Internal Labor, Labor Contingency, Value Add, Expense, Vendor Expenses, Recapture Hours, *DON'T TRACK TIME";
   function naAdminNames() { return null; }
+  // Whole projects the Fix list leaves out, matched on the project NAME the same way (starts with; * = anywhere). The
+  // default covers the yearly "Client Admin" retainers, whose tasks are time buckets nobody is assigned to on purpose.
+  const NA_SKIPPROJ_DEFAULT = '*Client Admin';
+  function naSkipProjects() { return null; }
+  let naProjCache = { raw: null, list: [] };
+  function naIsSkipProj(name) {
+    const set = naSkipProjects();
+    const raw = set == null ? NA_SKIPPROJ_DEFAULT : set;
+    if (naProjCache.raw !== raw) naProjCache = { raw, list: raw.split(',').map(x => x.trim().toLowerCase()).filter(Boolean).map(x => x[0] === '*' ? { any: x.slice(1).trim() } : { start: x }).filter(x => x.any || x.start) };
+    const v = String(name || '').trim().toLowerCase();
+    return naProjCache.list.some(x => x.any ? v.indexOf(x.any) >= 0 : v.indexOf(x.start) === 0);
+  }
+  const naSkipRow = r => naIsAdmin(r.name) || naIsSkipProj(r.proj);
   let naAdminCache = { raw: null, list: [] };
   function naIsAdmin(name) {
     const set = naAdminNames();
@@ -5796,7 +5809,7 @@
   }
   // Which PM's projects to show: the saved choice, else you when you manage any of these projects, else everyone.
   function naScope() {
-    const lists = { review: na.rows || [], fix: (na.fix || []).filter(r => (na.admin || !naIsAdmin(r.name)) && (!na.flag || r.flags.indexOf(na.flag) >= 0)), reply: na.convs || [],
+    const lists = { review: na.rows || [], fix: (na.fix || []).filter(r => (na.admin || !naSkipRow(r)) && (!na.flag || r.flags.indexOf(na.flag) >= 0)), reply: na.convs || [],
       timeline: (na.projects || []).filter(r => na.ontime || r.st === 'Red' || r.st === 'Yellow') };
     const pms = new Map();
     // Counts are problems only: an on-time project shown by the "Show on-time projects" box is listed but not counted.
@@ -5808,7 +5821,11 @@
     const pm = na.pm && pms.has(na.pm) ? na.pm : '';
     const by = {}, n = {}; let total = 0;
     NA_TYPES.forEach(t => { by[t.key] = lists[t.key].filter(r => !pm || r.pm === pm); n[t.key] = by[t.key].filter(prob).length; total += n[t.key]; });
-    return { pms, pm, by, n, total, rows: by[na.type] };
+    // Optional project filter on the list being shown (after the project manager and flag filters). Not remembered.
+    const cur = by[na.type] || [], projs = new Map();
+    cur.forEach(r => { const k = String(r.pk); const e = projs.get(k) || { num: r.num, proj: r.proj, n: 0 }; e.n++; projs.set(k, e); });
+    const proj = na.proj && projs.has(na.proj) ? na.proj : '';
+    return { pms, pm, by, n, total, projs, proj, rows: proj ? cur.filter(r => String(r.pk) === proj) : cur };
   }
   function ensureNaStyle() {
     if (document.getElementById('uxa-na-style')) return;
@@ -5843,7 +5860,7 @@
       + '#uxa-na .na-type{font:inherit;display:inline-flex;align-items:center;gap:7px;padding:6px 12px;border:1px solid #d0d0d0;border-radius:16px;background:#fff;color:#334;cursor:pointer}'
       + '#uxa-na .na-type:hover{background:#f4f5f7}#uxa-na .na-type.on{background:#2b2f36;border-color:#2b2f36;color:#fff}'
       + '#uxa-na .na-tn{min-width:16px;padding:1px 6px;border-radius:9px;background:#d9342b;color:#fff;font-weight:600;font-size:11px;line-height:14px;text-align:center}#uxa-na .na-tn[data-n="0"],#uxa-na .na-tn[data-n="…"]{background:#c9ccd3}'
-      + '#uxa-na .na-admin{display:inline-flex;align-items:center;gap:6px;margin-left:8px;color:#556;font-size:12px;cursor:pointer}#uxa-na .na-admin input{-webkit-appearance:checkbox;appearance:auto;opacity:1;display:inline-block;position:static;width:14px;height:14px;margin:0;flex:none}#uxa-na button.na-fix{border:0;font-family:inherit;line-height:inherit;cursor:pointer}#uxa-na button.na-fix:hover{box-shadow:0 0 0 1.5px currentColor inset}'
+      + '#uxa-na .na-admin{display:inline-flex;align-items:center;gap:6px;margin-left:8px;color:#556;font-size:12px;cursor:pointer}#uxa-na .na-admin input{-webkit-appearance:checkbox;appearance:auto;opacity:1;display:inline-block;position:static;width:14px;height:14px;margin:0;flex:none}#uxa-na button.na-fix{border:0;font-family:inherit;font-size:12px;font-weight:400;line-height:inherit;height:auto;min-height:0;min-width:0;padding:2px 8px;margin:0 5px 4px 0;border-radius:10px;display:inline-block;text-transform:none;letter-spacing:normal;box-shadow:none;cursor:pointer}#uxa-na button.na-fix:hover{box-shadow:0 0 0 1.5px currentColor inset}'
       + '#uxa-na-pop{position:fixed;z-index:2147483600;width:340px;box-sizing:border-box;background:#fff;border:1px solid #d5d7dc;border-radius:12px;box-shadow:0 12px 34px rgba(15,20,35,.22);padding:14px 16px;font:13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#222}'
       + '#uxa-na-pop .p-h{font-size:15px;font-weight:600}#uxa-na-pop .p-t{color:#667;font-size:12px;margin:2px 0 10px}#uxa-na-pop label{display:block;font-size:12px;color:#556;margin-bottom:8px}'
       + '#uxa-na-pop textarea,#uxa-na-pop select,#uxa-na-pop input{display:block;width:100%;box-sizing:border-box;margin-top:3px;padding:6px 8px;border:1px solid #b9bcc4;border-radius:7px;background:#fff;color:#222;font:inherit;opacity:1;position:static;height:auto;-webkit-appearance:auto;appearance:auto}'
@@ -5854,14 +5871,14 @@
     (document.head || document.documentElement).appendChild(s);
   }
   // Fix list: narrow to one kind of flag. Counts follow the chosen project manager and the admin-tasks box.
-  function naFlagSelect(pm) {
-    const base = (na.fix || []).filter(r => (na.admin || !naIsAdmin(r.name)) && (!pm || r.pm === pm));
+  function naFlagSelect(pm, proj) {
+    const base = (na.fix || []).filter(r => (na.admin || !naSkipRow(r)) && (!pm || r.pm === pm) && (!proj || String(r.pk) === proj));
     return `<select class="na-flagsel" aria-label="Flag"><option value="">All flags (${base.length})</option>`
       + NA_FLAGS.map(f => `<option value="${f.key}"${f.key === na.flag ? ' selected' : ''}>${esc(f.label)} (${base.filter(r => r.flags.indexOf(f.key) >= 0).length})</option>`).join('') + '</select>';
   }
   function naRender() {
     const btn = document.querySelector('.uxa-na-tab');
-    const { pms, pm, n: counts, total, rows } = naScope();
+    const { pms, pm, n: counts, total, rows, projs, proj } = naScope();
     if (btn) { const n = btn.querySelector('.uxa-na-n'); const v = na.rows ? String(total) : '…'; if (n.textContent !== v) { n.textContent = v; n.dataset.n = v; } }
     const box = document.getElementById('uxa-na');
     if (!box || !na.open) return;
@@ -5880,7 +5897,10 @@
     const cnt = t => (t.key === 'reply' && !na.convs ? '…' : counts[t.key]);
     // What kind of problem to look at: one chip per type, each with its count for the chosen project manager.
     if (na.rows) h += '<div class="na-types" role="tablist">' + NA_TYPES.map(t => `<button type="button" role="tab" class="na-type${t.key === type.key ? ' on' : ''}" data-type="${t.key}" aria-selected="${t.key === type.key}">${esc(t.label)}<span class="na-tn" data-n="${cnt(t)}">${cnt(t)}</span></button>`).join('')
-      + (type.key === 'fix' ? naFlagSelect(pm) + `<label class="na-admin" data-opt="admin" title="Tasks your company skips here, such as project admin and accounting placeholders. The list is set in the MagicusPM portal, on the Features page."><input type="checkbox"${na.admin ? ' checked' : ''}> Include admin tasks</label>` : '')
+      + (type.key === 'fix' ? naFlagSelect(pm, proj) : '')
+      + (projs.size > 1 || proj ? `<select class="na-projsel" aria-label="Project"><option value="">All projects (${projs.size})</option>`
+        + [...projs.entries()].sort((a, b) => a[1].num.localeCompare(b[1].num)).map(([k, e]) => `<option value="${esc(k)}"${k === proj ? ' selected' : ''}>${esc(e.num)} ${esc(e.proj.length > 34 ? e.proj.slice(0, 33) + '…' : e.proj)} (${e.n})</option>`).join('') + '</select>' : '')
+      + (type.key === 'fix' ? `<label class="na-admin" data-opt="admin" title="Tasks and projects your company skips here, such as project admin placeholders and the yearly Client Admin projects. Both lists are set in the MagicusPM portal, on the Features page."><input type="checkbox"${na.admin ? ' checked' : ''}> Include admin tasks and projects</label>` : '')
       + (type.key === 'timeline' ? `<label class="na-admin" data-opt="ontime" title="Also list projects that are on time or have no due date"><input type="checkbox"${na.ontime ? ' checked' : ''}> Show on-time projects</label>` : '') + '</div>';
     const projCell = r => `<td><a class="na-num" data-go="proj" data-k="${esc(r.pk)}" href="${esc(urls.project(r.pk))}">${esc(r.num)}</a><div class="na-proj">${esc(r.proj)}</div></td>`;
     // Fix list: the status of the task's assignment. One pill when everyone is at the same status, otherwise one line
@@ -6016,6 +6036,7 @@
         const opt = e.target.closest('.na-admin');
         if (opt) { na[opt.dataset.opt] = e.target.checked; naRender(); return; }
         if (e.target.classList.contains('na-flagsel')) { na.flag = e.target.value; naRender(); return; }
+        if (e.target.classList.contains('na-projsel')) { na.proj = e.target.value; naRender(); return; }
         if (!e.target.classList.contains('na-pm')) return;
         na.pm = e.target.value; try { localStorage.setItem(NA_LS, na.pm); } catch (err) {} naRender(); naLoadHours();
       });
