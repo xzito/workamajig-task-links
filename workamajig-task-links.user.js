@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.117.0';
+  const VERSION = '0.118.0';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -6115,8 +6115,9 @@
   // row is updated in memory and the label drops off; nothing is reloaded.
   //   No description -> type one.   No one assigned -> person + planned hours (a new assignment when the task has
   //   none; fillAssignmentSlot when it has an empty role slot).   No hours planned -> hours on the assignment (or assign first).
-  //   Overdue -> new due date.   Date rolled to today -> a real due date, pinned ("Must Finish On").   % complete not updated -> percent on the assignment.
-  const NA_FIX_TITLE = { nodesc: 'Add a description', unassigned: 'Assign someone', nohours: 'Plan the hours', overdue: 'Change the due date', rolled: 'Set a real due date', notupdated: 'Update % complete' };
+  //   Overdue -> new due date.   Date rolled to today -> a real due date, pinned ("Must Finish On").
+  //   Template text left in name -> rename (saveTaskName).   % complete not updated -> percent on the assignment.
+  const NA_FIX_TITLE = { nodesc: 'Add a description', unassigned: 'Assign someone', nohours: 'Plan the hours', overdue: 'Change the due date', rolled: 'Set a real due date', notupdated: 'Update % complete', template: 'Rename the task' };
   function naCanFix(r, key) {
     if (!NA_FIX_TITLE[key]) return false;
     const slots = !!(r.sts && r.sts.length);
@@ -6146,6 +6147,8 @@
       overdue: `<label>New due date<input class="f-date" type="date" value="${today}" min="${today}"></label>`,
       rolled: '<div class="p-n">This task is set to “As soon as possible”, so Workamajig moves its date to today every day. Saving switches it to “Must finish on” the date you pick, so it stays put.</div>'
         + `<label>Due date<input class="f-date" type="date" value="" min="${today}"></label>`,
+      template: '<div class="p-n">The name still has placeholder text in [brackets] from the template. Replace it with the real thing.</div>'
+        + `<label>Task name<input class="f-name" type="text" maxlength="200" value="${esc(r.name)}"></label>`,
       notupdated: `<label>% complete (${Math.round(r.actual * 100) / 100}h logged so far)<input class="f-pct" type="number" min="1" max="100" step="1" value=""></label>`
     };
     pop.innerHTML = `<div class="p-h">${esc(NA_FIX_TITLE[key])}</div><div class="p-t">${esc(r.num)} · ${esc((r.id ? r.id + ' - ' : '') + r.name)}</div>`
@@ -6160,7 +6163,7 @@
       const people = (sc.users || []).filter(u => !u.ClientVendorLogin && u.UserName).sort((a, b2) => a.UserName.localeCompare(b2.UserName));
       sel.innerHTML = '<option value="">Choose a person…</option>' + people.map(u => `<option value="${esc(u.UserKey)}">${esc(u.UserName)}</option>`).join('');
     }).catch(() => msg('Could not load the people on this project.'));
-    const first = q('textarea,select,input'); if (first) setTimeout(() => first.focus(), 0);
+    const first = q('textarea,select,input'); if (first) setTimeout(() => { first.focus(); if (first.classList.contains('f-name')) { const m = /\[[^\]]*\]?/.exec(first.value); if (m) first.setSelectionRange(m.index, m.index + m[0].length); } }, 0);
     document.addEventListener('keydown', naPopKey, true); document.addEventListener('mousedown', naPopOut, true);
     q('.p-cancel').addEventListener('click', naPopClose);
     q('.p-save').addEventListener('click', async () => {
@@ -6209,6 +6212,11 @@
               for (const tu of late) { const st = String(tu.APlanStart || '').slice(0, 10); await saveAssignmentDates(r.pk, tu.TaskUserKey, st && st <= d ? st : d, d); }
             } catch (e) { note = 'Task date saved, but an assignment date could not be moved: ' + ((e && e.message) || e); }
           };
+        } else if (key === 'template') {
+          const name = q('.f-name').value.replace(/\s+/g, ' ').trim();
+          if (!name) return msg('Enter a task name.');
+          if (name === r.name.replace(/\s+/g, ' ').trim()) return msg('Change the name first.');
+          done = async () => { await saveTaskName(r.pk, r.tk, name, r.name); r.name = name; };
         } else {
           const pct = Number(q('.f-pct').value);
           if (!(pct >= 1 && pct <= 100)) return msg('Enter a percent from 1 to 100.');
