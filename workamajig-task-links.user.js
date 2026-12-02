@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.112.0';
+  const VERSION = '0.113.0';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -5843,7 +5843,13 @@
       + '#uxa-na .na-type{font:inherit;display:inline-flex;align-items:center;gap:7px;padding:6px 12px;border:1px solid #d0d0d0;border-radius:16px;background:#fff;color:#334;cursor:pointer}'
       + '#uxa-na .na-type:hover{background:#f4f5f7}#uxa-na .na-type.on{background:#2b2f36;border-color:#2b2f36;color:#fff}'
       + '#uxa-na .na-tn{min-width:16px;padding:1px 6px;border-radius:9px;background:#d9342b;color:#fff;font-weight:600;font-size:11px;line-height:14px;text-align:center}#uxa-na .na-tn[data-n="0"],#uxa-na .na-tn[data-n="…"]{background:#c9ccd3}'
-      + '#uxa-na .na-admin{display:inline-flex;align-items:center;gap:6px;margin-left:8px;color:#556;font-size:12px;cursor:pointer}#uxa-na .na-admin input{-webkit-appearance:checkbox;appearance:auto;opacity:1;display:inline-block;position:static;width:14px;height:14px;margin:0;flex:none}#uxa-na .na-flag{display:inline-block;margin:0 5px 4px 0;padding:2px 8px;border-radius:10px;background:#eceef1;color:#333;font-size:12px;white-space:nowrap;cursor:help}#uxa-na .na-flag.red{background:#fdecea;color:#a3261e}#uxa-na .na-types select{font-size:12px;padding:5px 8px}#uxa-na .na-h{margin:0 0 8px}#uxa-na .na-pill{display:inline-block;padding:1px 9px;border-radius:10px;border:1px solid;font-weight:600;font-size:12px;white-space:nowrap}#uxa-na .na-pill.Red{color:#b3261e;border-color:#b3261e;background:#fdecea}#uxa-na .na-pill.Yellow{color:#8a5a00;border-color:#c79a2b;background:#fff6dd}#uxa-na .na-pill.Green{color:#1f6f2b;border-color:#3c8f48;background:#eaf6ec}#uxa-na .na-pill.None{color:#667;border-color:#c9ccd3;background:#f4f5f7}#uxa-na .na-none{color:#a3261e}'
+      + '#uxa-na .na-admin{display:inline-flex;align-items:center;gap:6px;margin-left:8px;color:#556;font-size:12px;cursor:pointer}#uxa-na .na-admin input{-webkit-appearance:checkbox;appearance:auto;opacity:1;display:inline-block;position:static;width:14px;height:14px;margin:0;flex:none}#uxa-na button.na-fix{border:0;font-family:inherit;line-height:inherit;cursor:pointer}#uxa-na button.na-fix:hover{box-shadow:0 0 0 1.5px currentColor inset}'
+      + '#uxa-na-pop{position:fixed;z-index:2147483600;width:340px;box-sizing:border-box;background:#fff;border:1px solid #d5d7dc;border-radius:12px;box-shadow:0 12px 34px rgba(15,20,35,.22);padding:14px 16px;font:13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#222}'
+      + '#uxa-na-pop .p-h{font-size:15px;font-weight:600}#uxa-na-pop .p-t{color:#667;font-size:12px;margin:2px 0 10px}#uxa-na-pop label{display:block;font-size:12px;color:#556;margin-bottom:8px}'
+      + '#uxa-na-pop textarea,#uxa-na-pop select,#uxa-na-pop input{display:block;width:100%;box-sizing:border-box;margin-top:3px;padding:6px 8px;border:1px solid #b9bcc4;border-radius:7px;background:#fff;color:#222;font:inherit;opacity:1;position:static;height:auto;-webkit-appearance:auto;appearance:auto}'
+      + '#uxa-na-pop textarea{resize:vertical;min-height:90px}#uxa-na-pop .p-msg{color:#b3261e;font-size:12px;min-height:16px;margin:2px 0 6px}#uxa-na-pop .p-b{display:flex;gap:8px}'
+      + '#uxa-na-pop button{padding:6px 14px;border-radius:8px;border:1px solid #b9bcc4;background:#fff;color:#222;font:inherit;cursor:pointer}#uxa-na-pop .p-save{background:#1f2430;border-color:#1f2430;color:#fff}#uxa-na-pop button:disabled{opacity:.6;cursor:default}'
+      + '#uxa-na .na-flag{display:inline-block;margin:0 5px 4px 0;padding:2px 8px;border-radius:10px;background:#eceef1;color:#333;font-size:12px;white-space:nowrap;cursor:help}#uxa-na .na-flag.red{background:#fdecea;color:#a3261e}#uxa-na .na-types select{font-size:12px;padding:5px 8px}#uxa-na .na-h{margin:0 0 8px}#uxa-na .na-pill{display:inline-block;padding:1px 9px;border-radius:10px;border:1px solid;font-weight:600;font-size:12px;white-space:nowrap}#uxa-na .na-pill.Red{color:#b3261e;border-color:#b3261e;background:#fdecea}#uxa-na .na-pill.Yellow{color:#8a5a00;border-color:#c79a2b;background:#fff6dd}#uxa-na .na-pill.Green{color:#1f6f2b;border-color:#3c8f48;background:#eaf6ec}#uxa-na .na-pill.None{color:#667;border-color:#c9ccd3;background:#f4f5f7}#uxa-na .na-none{color:#a3261e}'
       + '#uxa-na .na-msg{padding:28px 10px;color:#667}#uxa-na .na-err{color:#a3261e}';
     (document.head || document.documentElement).appendChild(s);
   }
@@ -5917,7 +5923,9 @@
           ? `<a data-go="asg" data-k="${esc(r.tuk)}" href="${esc(urls.assignment(r.tuk))}">${label(r)}</a>`
           : `<a data-go="task" data-k="${esc(r.pk)}" data-tk="${esc(r.tk)}" href="${esc(urls.task(r.pk, r.tk))}">${label(r)}</a>`}</td>`
         + `<td>${esc(r.who)}</td><td>${stCell(r)}</td><td>${esc(r.pm)}</td>${dueCell(r)}`
-        + `<td>${NA_FLAGS.filter(f => r.flags.indexOf(f.key) >= 0).map(f => `<span class="na-flag${f.red ? ' red' : ''}" title="${esc(f.tip)}">${esc(f.label)}</span>`).join('')}</td></tr>`).join('')
+        + `<td>${NA_FLAGS.filter(f => r.flags.indexOf(f.key) >= 0).map(f => naCanFix(r, f.key)
+          ? `<button type="button" class="na-flag na-fix${f.red ? ' red' : ''}" data-fix="${esc(f.key)}" data-tk="${esc(r.tk)}" title="${esc(f.tip)} Click to fix it here.">${esc(f.label)}</button>`
+          : `<span class="na-flag${f.red ? ' red' : ''}" title="${esc(f.tip)}">${esc(f.label)}</span>`).join('')}</td></tr>`).join('')
       + '</tbody></table>';
     if (box.dataset.h !== h) { box.innerHTML = h; box.dataset.h = h; }
   }
@@ -5997,6 +6005,8 @@
           else openApp(a.dataset.go === 'asg' ? 'projects.production.assignment' : a.dataset.go === 'conv' ? 'projects.diary.thread' : a.dataset.go === 'sched' ? 'projects.schedule.edit2' : 'dashboards.project.dash', Number(a.dataset.k));
           return;
         }
+        const fx = e.target.closest('.na-fix');
+        if (fx) { const row = (na.fix || []).find(x => String(x.tk) === fx.dataset.tk); if (row) naFixOpen(row, fx.dataset.fix, fx); return; }
         const chip = e.target.closest('.na-type');
         if (chip) { na.type = chip.dataset.type; try { localStorage.setItem(NA_LS + '.type', na.type); } catch (err) {} naRender(); return; }
         if (e.target.closest('.na-refresh')) naLoad(true);
@@ -6014,6 +6024,111 @@
     if (!na.rows && !na.loading && !na.err) naLoad();                       // first visit: fetch for the badge count
     else if (na.rows && !na.loading && Date.now() - na.at > NA_TTL && !document.hidden) naLoad();
     else naRender();
+  }
+
+  // ---------- Needs attention: fix a label right in the list ----------
+  // Clicking a fixable label opens a small box next to it instead of sending the project manager to another screen.
+  // Every save goes through the same functions the project board's task popup uses (saveTaskDescription, addAssignment,
+  // saveAssignmentHours, saveTaskDueDate, saveAssignmentPercComp), so the writes are the proven ones. After a save the
+  // row is updated in memory and the label drops off; nothing is reloaded.
+  //   No description -> type one.   No one assigned -> person + planned hours (tasks with no assignment at all; an
+  //   empty role slot is still filled on the schedule).   No hours planned -> hours on the assignment (or assign first).
+  //   Overdue -> new due date.   % complete not updated -> percent on the assignment.
+  const NA_FIX_TITLE = { nodesc: 'Add a description', unassigned: 'Assign someone', nohours: 'Plan the hours', overdue: 'Change the due date', notupdated: 'Update % complete' };
+  function naCanFix(r, key) {
+    if (!NA_FIX_TITLE[key]) return false;
+    const slots = !!(r.sts && r.sts.length);
+    if (key === 'unassigned') return !slots;
+    if (key === 'nohours') return !!r.tuk || !slots;
+    if (key === 'notupdated') return !!r.tuk;
+    return true;
+  }
+  const naYmd = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  function naPopClose() {
+    const p = document.getElementById('uxa-na-pop'); if (p) p.remove();
+    document.removeEventListener('keydown', naPopKey, true); document.removeEventListener('mousedown', naPopOut, true);
+  }
+  function naPopKey(e) { if (e.key === 'Escape') { e.stopPropagation(); naPopClose(); } }
+  function naPopOut(e) { const p = document.getElementById('uxa-na-pop'); if (p && !p.contains(e.target)) naPopClose(); }
+  function naFixOpen(r, key, anchor) {
+    naPopClose();
+    if (key === 'nohours' && !r.tuk) key = 'unassigned';          // hours live on an assignment: make one
+    const pop = document.createElement('div'); pop.id = 'uxa-na-pop';
+    const today = naYmd(new Date());
+    const fields = {
+      nodesc: '<textarea class="f-desc" rows="6" placeholder="What needs to be done, and what does done look like?"></textarea>',
+      unassigned: '<label>Person<select class="f-user"><option value="">Loading people…</option></select></label>'
+        + '<label>Planned hours<input class="f-hours" type="number" min="0" step="0.25" value="1"></label>',
+      nohours: `<label>Planned hours${r.who ? ' for ' + esc(r.who.split(',')[0]) : ''}<input class="f-hours" type="number" min="0" step="0.25" value="1"></label>`,
+      overdue: `<label>New due date<input class="f-date" type="date" value="${today}" min="${today}"></label>`,
+      notupdated: `<label>% complete (${Math.round(r.actual * 100) / 100}h logged so far)<input class="f-pct" type="number" min="1" max="100" step="1" value=""></label>`
+    };
+    pop.innerHTML = `<div class="p-h">${esc(NA_FIX_TITLE[key])}</div><div class="p-t">${esc(r.num)} · ${esc((r.id ? r.id + ' - ' : '') + r.name)}</div>`
+      + fields[key] + '<div class="p-msg"></div><div class="p-b"><button type="button" class="p-save">Save</button><button type="button" class="p-cancel">Cancel</button></div>';
+    document.body.appendChild(pop);
+    const b = anchor.getBoundingClientRect(), w = 340;
+    pop.style.left = Math.max(8, Math.min(window.innerWidth - w - 8, b.right - w)) + 'px';
+    pop.style.top = Math.max(8, Math.min(window.innerHeight - pop.offsetHeight - 8, b.bottom + 6)) + 'px';
+    const q = c => pop.querySelector(c), msg = t => { q('.p-msg').textContent = t || ''; };
+    if (key === 'unassigned') getSchedule(r.pk).then(sc => {
+      const sel = q('.f-user'); if (!sel) return;
+      const people = (sc.users || []).filter(u => !u.ClientVendorLogin && u.UserName).sort((a, b2) => a.UserName.localeCompare(b2.UserName));
+      sel.innerHTML = '<option value="">Choose a person…</option>' + people.map(u => `<option value="${esc(u.UserKey)}">${esc(u.UserName)}</option>`).join('');
+    }).catch(() => msg('Could not load the people on this project.'));
+    const first = q('textarea,select,input'); if (first) setTimeout(() => first.focus(), 0);
+    document.addEventListener('keydown', naPopKey, true); document.addEventListener('mousedown', naPopOut, true);
+    q('.p-cancel').addEventListener('click', naPopClose);
+    q('.p-save').addEventListener('click', async () => {
+      const save = q('.p-save');
+      try {
+        let done, note = '';
+        if (key === 'nodesc') {
+          const text = q('.f-desc').value.trim();
+          if (!text) return msg('Type a description first.');
+          done = async () => { await saveTaskDescription(r.pk, r.tk, esc(text).replace(/\r?\n/g, '<br>'), ''); r.desc = true; };
+        } else if (key === 'unassigned') {
+          const sel = q('.f-user'), uk = Number(sel.value), hours = Number(q('.f-hours').value);
+          if (!(uk > 0)) return msg('Choose a person.');
+          if (!isFinite(hours) || hours < 0 || q('.f-hours').value === '') return msg('Enter the planned hours (0 or more).');
+          const name = sel.options[sel.selectedIndex].textContent, day = r.due ? naYmd(r.due) : today;
+          done = async () => {
+            await addAssignment(r.pk, { taskKey: r.tk }, uk, name, hours, day, day);
+            r.who = name; r.alloc = hours; r.bare = false; if (!r.due) r.due = naDay(day);
+            const h = na.hrs.get(String(r.pk)); if (h && h.bare) h.bare = h.bare.filter(x => String(x.tk) !== String(r.tk));
+            // The new assignment's key, so later fixes on this row (hours, %) and the link have it.
+            try { const sc = await getSchedule(r.pk); const sl = (sc.slots.get(Number(r.tk)) || sc.slots.get(r.tk) || []).find(x => Number(x.userKey) === uk);
+              if (sl) { r.tuk = sl.taskUserKey; r.sts = [{ u: name, s: String(sl.status || '').split(' · ').pop() }]; } } catch (e) {}
+          };
+        } else if (key === 'nohours') {
+          const hours = Number(q('.f-hours').value);
+          if (!(hours > 0)) return msg('Enter the planned hours.');
+          done = async () => { await saveAssignmentHours(r.pk, r.tuk, hours); r.alloc = hours; };
+        } else if (key === 'overdue') {
+          const d = q('.f-date').value;
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return msg('Pick a date.');
+          if (d < today) return msg('Pick today or a later date.');
+          done = async () => {
+            await saveTaskDueDate(r.pk, r.tk, d);
+            r.due = naDay(d);
+            // People keep their own dates on an assignment: move the open ones still due before the new date, or the
+            // task leaves this list while it stays overdue on their Today.
+            try {
+              const sc = await schedRead(r.pk);
+              const late = (sc.projectTaskUserData || []).filter(x => String(x.TaskKey) === String(r.tk) && !x.ActComplete && +x.PercComp < 100
+                && x.APlanComplete && String(x.APlanComplete).slice(0, 10) < d);
+              for (const tu of late) { const st = String(tu.APlanStart || '').slice(0, 10); await saveAssignmentDates(r.pk, tu.TaskUserKey, st && st <= d ? st : d, d); }
+            } catch (e) { note = 'Task date saved, but an assignment date could not be moved: ' + ((e && e.message) || e); }
+          };
+        } else {
+          const pct = Number(q('.f-pct').value);
+          if (!(pct >= 1 && pct <= 100)) return msg('Enter a percent from 1 to 100.');
+          done = async () => { await saveAssignmentPercComp(r.pk, r.tuk, pct); r.tpct = pct; r.pct = pct; if (pct >= 100) na.tasks = (na.tasks || []).filter(x => x !== r); };
+        }
+        save.disabled = true; save.textContent = 'Saving…'; msg('');
+        await done();
+        naPopClose(); naFixBuild(); naRender(); toast(note || 'Saved');
+      } catch (err) { save.disabled = false; save.textContent = 'Save'; msg('Could not save: ' + ((err && err.message) || err)); }
+    });
   }
 
   // ---------- Page headers: stop a long subtitle from cropping the title ----------
