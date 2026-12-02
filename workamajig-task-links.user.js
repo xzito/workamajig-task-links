@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.116.0';
+  const VERSION = '0.117.0';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -1570,7 +1570,10 @@
   // only the dates changed, in the schedule's save envelope. Keeps Plan Start fixed and sets Plan Complete to the chosen
   // date (recomputing the working-day duration) — like editing Plan Complete in Workamajig's own task panel. If the new
   // date is before the start, the start moves with it.
-  async function saveTaskDueDate(projectKey, taskKey, newYmd) {
+  // pin = true also switches an "As Soon As Possible" task to "Must Finish On" that date (TaskConstraint 0 -> 2,
+  // ConstraintDate = the date). Workamajig moves an ASAP task's dates to today on every recalculation, so a date set
+  // on one would not stay; a task with any other constraint keeps its constraint.
+  async function saveTaskDueDate(projectKey, taskKey, newYmd, pin) {
     projectKey = Number(projectKey); taskKey = Number(taskKey);
     const init = await call('Modules.Projects.Schedule', 'initSchedule', { loaded: true, ProjectKey: projectKey });
     const project = init.project;
@@ -1591,6 +1594,7 @@
     row.PlanStart = start + tpart(row.PlanStart);
     row.PlanComplete = newYmd + tpart(row.PlanComplete);
     row.PlanDuration = workingDays(D(start), D(newYmd));
+    if (pin && Number(row.TaskConstraint) === 0) { row.TaskConstraint = 2; row.ConstraintName = 'Must Finish On'; row.ConstraintDate = newYmd + 'T00:00:00'; }
     row.rowstate = 'US';
     const res = await call('Modules.Projects.Schedule', 'updateScheduleDM', {
       project, projectKey, tasksDM: { insertedItems: [], updatedItems: [row], deletedItems: [] },
@@ -5897,14 +5901,14 @@
       // Our list has one layout, so the Tasks-only controls (card / list / board switches, its refresh, the project filter) step aside.
       + 'page[data-uxa-na] menu.toolbar:has(.uxa-na-tab) > button.toggle-radio,page[data-uxa-na] menu.toolbar:has(.uxa-na-tab) > [data-action="refreshData"],page[data-uxa-na] menu.toolbar:has(.uxa-na-tab) > .uxa-projfilter{display:none !important}'
       + 'page[data-uxa-na] button[data-action~="tabSelected"].active{background:transparent !important;color:inherit !important;box-shadow:none !important}'
-      + '#uxa-na{display:none;flex:1 1 auto;min-height:0;overflow:auto;font:13px/1.4 -apple-system,Segoe UI,Roboto,sans-serif;color:#222;padding:4px 2px 24px}'
+      + '#uxa-na{display:none;flex:1 1 auto;min-height:0;overflow:auto;font:13px/1.4 -apple-system,Segoe UI,Roboto,sans-serif;color:#222;padding:0 2px 24px}'
       + 'page[data-uxa-na] #uxa-na{display:block}'
-      + '#uxa-na .na-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:2px 0 12px}'
+      + '#uxa-na .na-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0 12px}'
       + '#uxa-na .na-title{font-weight:600;font-size:15px}#uxa-na .na-sub{color:#667;font-size:12px}'
       + '#uxa-na select{font:inherit;padding:6px 10px;border:1px solid #d0d0d0;border-radius:8px;background:#fff;cursor:pointer;max-width:260px}'
       + '#uxa-na .na-refresh{font:inherit;padding:6px 12px;border:1px solid #d0d0d0;border-radius:8px;background:#fff;cursor:pointer}#uxa-na .na-refresh:hover{background:#f4f5f7}'
       + '#uxa-na table{border-collapse:collapse;width:100%;max-width:1400px}'
-      + '#uxa-na th{text-align:left;font-weight:600;font-size:12px;color:#667;padding:7px 10px;border-bottom:1px solid #dcdfe4;white-space:nowrap;position:sticky;top:0;background:#fff}'
+      + '#uxa-na th{text-align:left;font-weight:600;font-size:12px;color:#667;padding:7px 10px;border-bottom:1px solid #dcdfe4;white-space:nowrap;position:sticky;top:0;z-index:3;background:#fff;box-shadow:0 1px 0 #dcdfe4}'
       + '#uxa-na td{padding:8px 10px;border-bottom:1px solid #eef0f3;vertical-align:top}'
       + '#uxa-na tbody tr:hover{background:#f7f9fc}'
       + '#uxa-na a{color:#1a6fb5;text-decoration:none;cursor:pointer;font-weight:500}#uxa-na a:hover{text-decoration:underline}'
@@ -5917,7 +5921,7 @@
       + '#uxa-na .na-type{font:inherit;display:inline-flex;align-items:center;gap:7px;padding:6px 12px;border:1px solid #d0d0d0;border-radius:16px;background:#fff;color:#334;cursor:pointer}'
       + '#uxa-na .na-type:hover{background:#f4f5f7}#uxa-na .na-type.on{background:#2b2f36;border-color:#2b2f36;color:#fff}'
       + '#uxa-na .na-tn{min-width:16px;padding:1px 6px;border-radius:9px;background:#d9342b;color:#fff;font-weight:600;font-size:11px;line-height:14px;text-align:center}#uxa-na .na-tn[data-n="0"],#uxa-na .na-tn[data-n="…"]{background:#c9ccd3}'
-      + '#uxa-na .na-admin{display:inline-flex;align-items:center;gap:6px;margin-left:8px;color:#556;font-size:12px;cursor:pointer}#uxa-na .na-admin input{-webkit-appearance:checkbox;appearance:auto;opacity:1;display:inline-block;position:static;width:14px;height:14px;margin:0;flex:none}#uxa-na button.na-fix{border:0;font-family:inherit;font-size:12px;font-weight:400;line-height:inherit;height:auto;min-height:0;min-width:0;padding:2px 8px;margin:0 5px 4px 0;border-radius:10px;display:inline-block;text-transform:none;letter-spacing:normal;box-shadow:none;cursor:pointer}#uxa-na button.na-fix:hover{box-shadow:0 0 0 1.5px currentColor inset}'
+      + '#uxa-na .na-admin{display:inline-flex;align-items:center;gap:6px;margin-left:8px;color:#556;font-size:12px;cursor:pointer}#uxa-na .na-admin input{-webkit-appearance:checkbox;appearance:auto;opacity:1;display:inline-block;position:static;width:14px;height:14px;margin:0;flex:none}#uxa-na button.na-fix{border:0;font-family:inherit;font-size:12px;font-weight:400;line-height:inherit;height:auto;min-height:0;min-width:0;position:static;z-index:auto;padding:2px 8px;margin:0 5px 4px 0;border-radius:10px;display:inline-block;text-transform:none;letter-spacing:normal;box-shadow:none;cursor:pointer}#uxa-na button.na-fix:hover{box-shadow:0 0 0 1.5px currentColor inset}'
       + '#uxa-na-pop{position:fixed;z-index:2147483600;width:340px;box-sizing:border-box;background:#fff;border:1px solid #d5d7dc;border-radius:12px;box-shadow:0 12px 34px rgba(15,20,35,.22);padding:14px 16px;font:13px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#222}'
       + '#uxa-na-pop .p-h{font-size:15px;font-weight:600}#uxa-na-pop .p-t{color:#667;font-size:12px;margin:2px 0 10px}#uxa-na-pop .p-n{font-size:12px;color:#445;background:#f3f5f8;border-radius:7px;padding:6px 8px;margin-bottom:8px}#uxa-na-pop label{display:block;font-size:12px;color:#556;margin-bottom:8px}'
       + '#uxa-na-pop textarea,#uxa-na-pop select,#uxa-na-pop input{display:block;width:100%;box-sizing:border-box;margin-top:3px;padding:6px 8px;border:1px solid #b9bcc4;border-radius:7px;background:#fff;color:#222;font:inherit;opacity:1;position:static;height:auto;-webkit-appearance:auto;appearance:auto}'
@@ -6111,8 +6115,8 @@
   // row is updated in memory and the label drops off; nothing is reloaded.
   //   No description -> type one.   No one assigned -> person + planned hours (a new assignment when the task has
   //   none; fillAssignmentSlot when it has an empty role slot).   No hours planned -> hours on the assignment (or assign first).
-  //   Overdue -> new due date.   % complete not updated -> percent on the assignment.
-  const NA_FIX_TITLE = { nodesc: 'Add a description', unassigned: 'Assign someone', nohours: 'Plan the hours', overdue: 'Change the due date', notupdated: 'Update % complete' };
+  //   Overdue -> new due date.   Date rolled to today -> a real due date, pinned ("Must Finish On").   % complete not updated -> percent on the assignment.
+  const NA_FIX_TITLE = { nodesc: 'Add a description', unassigned: 'Assign someone', nohours: 'Plan the hours', overdue: 'Change the due date', rolled: 'Set a real due date', notupdated: 'Update % complete' };
   function naCanFix(r, key) {
     if (!NA_FIX_TITLE[key]) return false;
     const slots = !!(r.sts && r.sts.length);
@@ -6140,6 +6144,8 @@
         + `<label>Planned hours<input class="f-hours" type="number" min="0" step="0.25" value="${r.slot && r.slotHours > 0 ? r.slotHours : 1}"></label>`,
       nohours: `<label>Planned hours${r.who ? ' for ' + esc(r.who.split(',')[0]) : ''}<input class="f-hours" type="number" min="0" step="0.25" value="1"></label>`,
       overdue: `<label>New due date<input class="f-date" type="date" value="${today}" min="${today}"></label>`,
+      rolled: '<div class="p-n">This task is set to “As soon as possible”, so Workamajig moves its date to today every day. Saving switches it to “Must finish on” the date you pick, so it stays put.</div>'
+        + `<label>Due date<input class="f-date" type="date" value="" min="${today}"></label>`,
       notupdated: `<label>% complete (${Math.round(r.actual * 100) / 100}h logged so far)<input class="f-pct" type="number" min="1" max="100" step="1" value=""></label>`
     };
     pop.innerHTML = `<div class="p-h">${esc(NA_FIX_TITLE[key])}</div><div class="p-t">${esc(r.num)} · ${esc((r.id ? r.id + ' - ' : '') + r.name)}</div>`
@@ -6187,13 +6193,13 @@
           const hours = Number(q('.f-hours').value);
           if (!(hours > 0)) return msg('Enter the planned hours.');
           done = async () => { await saveAssignmentHours(r.pk, r.tuk, hours); r.alloc = hours; };
-        } else if (key === 'overdue') {
+        } else if (key === 'overdue' || key === 'rolled') {
           const d = q('.f-date').value;
           if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return msg('Pick a date.');
           if (d < today) return msg('Pick today or a later date.');
           done = async () => {
-            await saveTaskDueDate(r.pk, r.tk, d);
-            r.due = naDay(d);
+            await saveTaskDueDate(r.pk, r.tk, d, !!r.asap);     // an ASAP task is pinned, or the date would roll again
+            r.due = naDay(d); r.asap = false;
             // People keep their own dates on an assignment: move the open ones still due before the new date, or the
             // task leaves this list while it stays overdue on their Today.
             try {
