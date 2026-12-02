@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.115.0';
+  const VERSION = '0.116.0';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -128,7 +128,7 @@
           return {
             projectKey: t.ProjectKey, taskKey: t.TaskKey, taskUserKey, userKey: t.UserKey, user: t.UserFullName,
             actualHours: +t.ActualHours || 0, plannedHours: +t.Hours || 0,
-            taskDescription: (t.TaskDescription || '').replace(/<[^>]*>/g, '').trim(),
+            taskDescription: (t.TaskDescription || '').replace(/<[^>]*>/g, '').trim(), taskDescriptionHtml: t.TaskDescription || '',
             taskName: t.DetailTaskName || t.FullTaskName || '', projectName: t.FullProjectName || t.ProjectName || '',
             canEditTasks: !!rights.prjedittasks
           };
@@ -1155,7 +1155,7 @@
       box.innerHTML = '';
       rows.forEach(r => box.appendChild(r));
     }).catch(() => box.remove());
-    getAssignment(key).then(a => { if (a.taskKey) missingDescription(a); }).catch(() => {});
+    getAssignment(key).then(a => { if (a.taskKey) { missingDescription(a); descEditLink(a); } }).catch(() => {});
   }
 
   // Small action row under the assignment title: open the task in its schedule, copy task / assignment links.
@@ -1258,11 +1258,28 @@
   // "Description of Work" tab: say so when the task has no description, and offer the next step.
   // Rendered in a Shadow DOM: Workamajig's global CSS (e.g. textarea{position:absolute;inset:0;height:100%},
   // button{height:var(--btnHeight)}) would otherwise reshape anything we add to the page.
-  function missingDescription(a) {
-    if (a.taskDescription) return;
+  // With an existing description: an "Edit" link beside the "Task Description" heading, for people who may edit tasks
+  // (the same right Workamajig checks). It opens the same editor as "Add a description", filled with the current text,
+  // in place of the description; saving goes through saveTaskDescription, which refuses if someone changed it meanwhile.
+  function descEditLink(a) {
+    if (!a.canEditTasks || !a.taskDescription) return;
     const sec = document.querySelector('page.open [data-bind-visible="dp@section == \'desc\'"]');
     if (!sec || sec.querySelector('#uxa-nodesc')) return;
-    const anchor = sec.querySelector('div.pad-t-l') || sec.firstElementChild;
+    const block = sec.querySelector('#uxa-desc') || [...sec.querySelectorAll(':scope > div.pad-section')].find(d => { const h = d.querySelector(':scope > h2'); return h && /^Task Description/.test(h.textContent.trim()); });
+    const h2 = block && block.querySelector(':scope > h2');
+    if (!h2 || h2.querySelector('.uxa-desc-edit')) return;
+    const b = document.createElement('a');
+    b.className = 'uxa-desc-edit'; b.href = '#'; b.textContent = 'Edit'; b.title = 'Edit the task description';
+    b.style.cssText = 'margin-left:12px;font-size:12px;font-weight:400;color:#12a5b8;text-decoration:none;cursor:pointer;vertical-align:middle';
+    b.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); missingDescription(a, a.taskDescriptionHtml || '', block); });
+    h2.appendChild(b);
+  }
+  function missingDescription(a, editHtml, editBlock) {
+    const editMode = editHtml != null;
+    if (a.taskDescription && !editMode) return;
+    const sec = document.querySelector('page.open [data-bind-visible="dp@section == \'desc\'"]');
+    if (!sec || sec.querySelector('#uxa-nodesc')) return;
+    const anchor = editMode ? editBlock : (sec.querySelector('div.pad-t-l') || sec.firstElementChild);
     const host = document.createElement('div');
     host.id = 'uxa-nodesc';
     host.style.cssText = 'display:block;margin:0 0 20px;max-width:900px';
@@ -1303,7 +1320,7 @@
           <button type="button" class="ask">Request details in a conversation</button>
         </div>
         <div class="edit" hidden>
-          ${rteEditor('')}
+          ${rteEditor(editMode ? descToHtml(editHtml) : '')}
           <div class="row">
             <button type="button" class="primary save">Save description</button>
             <button type="button" class="cancel">Cancel</button>
@@ -1321,7 +1338,7 @@
       card.classList.toggle('editing', editing);
       root.querySelectorAll('.view').forEach(e => (e.hidden = editing));
       root.querySelectorAll('.edit').forEach(e => (e.hidden = !editing));
-      $('.title').textContent = editing ? 'Add a task description' : 'This task has no description';
+      $('.title').textContent = editing ? (editMode ? 'Edit the task description' : 'Add a task description') : 'This task has no description';
       if (editing) { wireRte($('.rte')); const e = ed(); if (e) { e.setAttribute('data-ph', 'Goal, scope, inputs and links, and what done looks like…'); e.focus(); } }
     };
 
@@ -1339,7 +1356,7 @@
 
     if (a.canEditTasks) add.hidden = false;
     add.addEventListener('click', () => { show(true); msg.textContent = ''; });
-    cancel.addEventListener('click', () => { show(false); });
+    cancel.addEventListener('click', () => { if (editMode) { host.remove(); if (editBlock) editBlock.style.display = ''; } else show(false); });
     $('.outline').addEventListener('click', () => {
       const e = ed(); if (!e) return; e.focus();
       const outline = '<p>Goal:</p><p>Scope (in / out):</p><p>Inputs and links:</p><p>Done when:</p>';
@@ -1358,9 +1375,13 @@
       if (!descHasText(html)) { msg.className = 'msg err'; msg.textContent = 'Type a description first.'; const e = ed(); if (e) e.focus(); return; }
       save.disabled = cancel.disabled = true; save.textContent = 'Saving…'; msg.className = 'msg'; msg.textContent = '';
       try {
-        await saveTaskDescription(a.projectKey, a.taskKey, html);
+        if (editMode) await saveTaskDescription(a.projectKey, a.taskKey, html, editHtml); else await saveTaskDescription(a.projectKey, a.taskKey, html);
         host.remove();
+        // The native description block is bound to Workamajig's copy of the old text: keep it hidden and show ours.
+        if (editBlock) { if (editBlock.id === 'uxa-desc') editBlock.remove(); else editBlock.style.display = 'none'; }
         showDescription(sec, html);
+        a.taskDescription = html.replace(/<[^>]*>/g, '').trim(); a.taskDescriptionHtml = html;
+        descEditLink(a);
         assignmentCache.delete(Number(a.taskUserKey));
         toast('Description saved');
       } catch (e) {
@@ -1370,6 +1391,7 @@
       }
     });
     anchor ? anchor.insertAdjacentElement('beforebegin', host) : sec.appendChild(host);
+    if (editMode) { if (editBlock) editBlock.style.display = 'none'; $('.sub.edit').textContent = 'Everyone on the task sees this. Save replaces the current description.'; show(true); }
   }
 
   function showDescription(sec, html) {
@@ -5532,7 +5554,10 @@
     st.textContent = 'page.child.open[data-uxa-wide]{width:100% !important;max-width:100% !important;transform:translate3d(-100%,0,0) !important}' +
       'button.uxa-px{flex:none;display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;margin:0 8px 0 0;padding:0;' +
       'border:1px solid #b4b4b8;border-radius:10px;background:#fff;color:#333;cursor:pointer;box-sizing:border-box}' +
-      'button.uxa-px:hover{background:#f2f2f4}button.uxa-px svg{pointer-events:none;display:block}';
+      'button.uxa-px:hover{background:#f2f2f4}button.uxa-px svg{pointer-events:none;display:block}' +
+      // The extra button must not squeeze the header's own buttons out of sight (the "…" menu vanished behind it on a
+      // narrow assignment panel): the toolbar keeps its width and the title block gives way and wraps instead.
+      'page.child.open:has(>header>button.uxa-px)>header>menu.toolbar{flex-shrink:0 !important;margin-right:8px}page.child.open:has(>header>button.uxa-px)>header>hgroup{min-width:0 !important}';
     document.head.appendChild(st);
   }
   function pxApply(pg, wide) {
