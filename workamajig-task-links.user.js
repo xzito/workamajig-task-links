@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.111.0';
+  const VERSION = '0.112.0';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -5617,7 +5617,7 @@
   const NA_FLAGS = [
     { key: 'overdue', label: 'Overdue', red: true, tip: 'The plan complete date has passed and the task isn’t done. Mark it 100% if it’s finished, or move the date to when it will really be done.' },
     { key: 'rolled', label: 'Date rolled to today', red: true, tip: 'Set to “As Soon As Possible”, so its date keeps moving to today and it never shows as overdue. Give it a real date, or link it to the task it depends on.' },
-    { key: 'unassigned', label: 'No one assigned', red: true, tip: 'Nobody is assigned, so no one owns it. Assign the person doing the work.' },
+    { key: 'unassigned', label: 'No one assigned', red: true, tip: 'Nobody is assigned (no assignment at all, or a slot with a role but no person), so no one owns it and it shows on nobody’s Today. Assign the person doing the work.' },
     { key: 'nohours', label: 'No hours planned', tip: 'No estimated hours and no allocated hours. Add allocated hours on the assignment.' },
     { key: 'notupdated', label: '% complete not updated', tip: 'Time is logged but the task is still at 0%. Update % complete to where the work really is.' },
     { key: 'nodesc', label: 'No description', tip: 'The description is empty. Add what to do and what “done” looks like.' },
@@ -5646,12 +5646,27 @@
   }
   // "% complete not updated" needs the hours logged on the TASK. The assignments report only has hours per assignment, so
   // time logged by someone who isn't assigned is invisible there. The project schedule has the task total
-  // (tasks[].TotalActualHours), one call per project. We only ask for projects that still have a 0% task showing no hours,
+  // (tasks[].TotalActualHours), one call per project, shared with the unassigned-task check below,
   // for the chosen project manager, four at a time, and keep each answer for NA_CONV_TTL.
+  // Put the unassigned tasks found in the project schedules (na.hrs[pk].bare) into na.tasks, with the project's number,
+  // name and manager from the report. Rebuilt from scratch each time, so a task that got an assignee drops out.
+  function naMergeBare() {
+    if (!na.tasks) return;
+    na.tasks = na.tasks.filter(t => !t.bare);
+    const have = new Set(na.tasks.map(t => String(t.tk)));
+    const pj = new Map((na.projects || []).map(p => [String(p.pk), p]));
+    na.hrs.forEach((h, pk) => {
+      const p = pj.get(String(pk));
+      if (!p || !h.bare) return;
+      h.bare.forEach(b => { if (!have.has(String(b.tk))) na.tasks.push(Object.assign({}, b, { num: p.num, proj: p.proj, pm: p.pm })); });
+    });
+  }
   async function naLoadHours() {
     if (na.hrsBusy || !na.tasks) return;
     const pm = naScope().pm;
-    const want = [...new Set(na.tasks.filter(t => t.tpct === 0 && !(t.actual > 0) && (!pm || t.pm === pm)).map(t => String(t.pk)))]
+    // Every project of the chosen project manager: the schedule is also the only place a task with NO assignment shows
+    // up (the assignments report has no row for it), so each project is read once and kept for NA_CONV_TTL.
+    const want = [...new Set((na.projects || []).filter(p => !pm || p.pm === pm).map(p => String(p.pk)))]
       .filter(pk => { const h = na.hrs.get(pk); return !h || Date.now() - h.at > NA_CONV_TTL; });
     if (!want.length) return;
     na.hrsBusy = true; na.hrsLeft = want.length; naRender();
@@ -5661,7 +5676,15 @@
           loadBucketDetail: false, application: SCHED_APP, performRecalc: false, fromNotification: false, origData: null });
         const map = new Map();
         (d.tasks || []).forEach(t => map.set(String(t.TaskKey), +t.TotalActualHours || +t.ActualHours || 0));
-        na.hrs.set(pk, { at: Date.now(), map });
+        // Open leaf tasks nobody is assigned to at all (no assignment row, not even an empty slot).
+        const par = new Set((d.tasks || []).map(t => t.SummaryTaskKey).filter(Boolean));
+        const has = new Set((d.projectTaskUserData || []).map(u => u.TaskKey));
+        const bare = (d.tasks || []).filter(t => !par.has(t.TaskKey) && +t.TaskType !== 1 && !has.has(t.TaskKey) && +t.PercComp < 100 && !t.ActComplete)
+          .map(t => ({ bare: true, tuk: 0, tk: t.TaskKey, pk: Number(pk), id: String(t.TaskID || '').trim(), name: String(t.TaskName || '').trim(), who: '', status: '',
+            sts: [], due: naDay(t.PlanComplete), tpct: +t.PercComp || 0, pct: Math.round(+t.PercComp || 0), done: false, alloc: +t.AllocatedHours || 0,
+            est: +t.EstHours || +t.EstimateHours || 0, actual: +t.TotalActualHours || +t.ActualHours || 0,
+            asap: /as soon as possible/i.test(String(t.ConstraintName || '')), desc: hasDesc(t) }));
+        na.hrs.set(pk, { at: Date.now(), map, bare });
         (na.tasks || []).forEach(t => { if (String(t.pk) === pk && map.has(String(t.tk))) t.actual = Math.max(t.actual, map.get(String(t.tk))); });
       } catch (e) { na.hrs.set(pk, { at: Date.now(), map: new Map() }); }   // don't hammer a project that fails
       na.hrsLeft--;
@@ -5669,7 +5692,7 @@
     const queue = want.slice();
     await Promise.all([0, 1, 2, 3].map(async () => { while (queue.length) await one(queue.shift()); }));
     na.hrsBusy = false; na.hrsLeft = 0;
-    naFixBuild(); naRender();
+    naMergeBare(); naFixBuild(); naRender();
     naLoadHours();                                              // the project manager may have changed meanwhile
   }
   async function naRun(conditions) {
@@ -5737,6 +5760,7 @@
         const left = pr.due ? Math.round((pr.due - t0) / 864e5) : null, nOver = pr.over.size;
         return Object.assign(pr, { left, nOpen: pr.open.size, nOver, st: left == null ? 'None' : left < 0 ? 'Red' : (left <= 7 && nOver > 0) ? 'Yellow' : 'Green' });
       }).sort((a, b) => (order[a.st] - order[b.st]) || ((a.left == null ? 1e9 : a.left) - (b.left == null ? 1e9 : b.left)) || a.num.localeCompare(b.num));
+      naMergeBare(); naFixBuild();                               // unassigned tasks already known from the project schedules
       na.pmOf = new Map();                                       // ProjectKey -> project manager, for the conversations list
       all.forEach(x => { if (x.ProjectKey && !na.pmOf.has(String(x.ProjectKey))) na.pmOf.set(String(x.ProjectKey), String(x.Project_Manager || '').trim()); });
       if (na.convs) na.convs.forEach(c => { c.pm = na.pmOf.get(String(c.pk)) || ''; });
@@ -5886,7 +5910,7 @@
       + rows.map(r => { const d = late(r.due); return `<tr>${projCell(r)}<td><a data-go="conv" data-k="${esc(r.rk)}" href="${esc(urls.thread(r.rk))}">${esc(r.name)}</a>${r.task ? `<div class="na-proj">${esc(r.task)}</div>` : ''}</td>`
         + `<td>${esc(r.who)}</td><td>${esc(r.pm)}</td><td><span class="na-date">${esc(fmt(r.due))}</span></td><td class="na-r${d >= 7 ? ' na-late' : ''}">${d}</td></tr>`; }).join('')
       + '</tbody></table>';
-    else h += `<div class="na-sub na-h">${esc(type.title)}, by project. Work it top to bottom; red labels first. Hover a label to see how to fix it.${na.hrsBusy ? ` Checking logged hours on ${na.hrsLeft} project${na.hrsLeft === 1 ? '' : 's'}…` : ''}</div>`
+    else h += `<div class="na-sub na-h">${esc(type.title)}, by project. Work it top to bottom; red labels first. Hover a label to see how to fix it.${na.hrsBusy ? ` Checking ${na.hrsLeft} project schedule${na.hrsLeft === 1 ? '' : 's'} for unassigned tasks and logged hours…` : ''}</div>`
       + '<table><thead><tr><th>Project</th><th>Task</th><th>Assigned to</th><th>Status</th><th>Project manager</th><th>Plan complete</th><th>What to fix</th></tr></thead><tbody>'
       // With an assignee the assignment page is the quickest place to fix it; otherwise the schedule row.
       + rows.map(r => `<tr>${projCell(r)}<td>${r.tuk && r.who
