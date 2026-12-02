@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.114.0';
+  const VERSION = '0.114.1';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -4420,7 +4420,7 @@
     const s = document.createElement('style'); s.id = 'uxa-xall-style';
     // Height (30px) and corner radius (10px) match Workamajig's own small header buttons (the "+" / "…" beside it), so it
     // reads as one of them rather than a floating pill; the blue fill keeps it recognizable as ours.
-    s.textContent = '#uxa-xall{position:fixed;z-index:40;box-sizing:border-box;height:30px;font:600 12px/1.2 -apple-system,Segoe UI,Roboto,sans-serif;color:#2b6cb0;background:#eef3fb;border:1px solid #cfe0f5;border-radius:10px;padding:0 12px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}'
+    s.textContent = '#uxa-xall{transition:filter .28s ease}#uxa-xall[data-dim]{filter:brightness(calc(1 - var(--uxa-pf,.22)))}#uxa-xall{position:fixed;z-index:40;box-sizing:border-box;height:30px;font:600 12px/1.2 -apple-system,Segoe UI,Roboto,sans-serif;color:#2b6cb0;background:#eef3fb;border:1px solid #cfe0f5;border-radius:10px;padding:0 12px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}'
       + '#uxa-xall:hover{background:#e2ecfa;border-color:#b9d3f2}'
       + '#uxa-xall:disabled{opacity:.6;cursor:default}';
     (document.head || document.documentElement).appendChild(s);
@@ -4477,6 +4477,10 @@
     b.style.display = '';
     b.style.top = (pos.top + (pos.rowH - (b.offsetHeight || 30)) / 2) + 'px';
     b.style.left = pos.left + 'px';
+    // The button floats on <body>, above every layer, so the dim that panelFocusTick puts on a covered page never reaches
+    // it: dim it the same amount (brightness(1 - tint) is what a black scrim at that strength does) when its page is dimmed.
+    const dim = !!(page && page.hasAttribute && page.hasAttribute('data-uxa-dim'));
+    if ((b.dataset.dim === '1') !== dim) { if (dim) b.dataset.dim = '1'; else delete b.dataset.dim; }
   }
 
   // ---------- "Today" assignee views: filter the assignment cards down to one project ----------
