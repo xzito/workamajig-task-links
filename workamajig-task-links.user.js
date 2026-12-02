@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.110.2';
+  const VERSION = '0.111.0';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -5705,12 +5705,14 @@
       all.forEach(x => {
         if (!x.TaskKey || +x.TaskType === 1) return;                                             // TaskType 1 = summary row
         let t = tasks.get(x.TaskKey);
-        if (!t) tasks.set(x.TaskKey, t = Object.assign(naRow(x), { who: '', tuk: 0, alloc: 0, actual: 0, est: +x.TaskHours || 0,
+        if (!t) tasks.set(x.TaskKey, t = Object.assign(naRow(x), { who: '', tuk: 0, alloc: 0, actual: 0, sts: [], est: +x.TaskHours || 0,
           tpct: +(x.Task_Percentage_Complete != null ? x.Task_Percentage_Complete : x.PercComp) || 0, done: !!x.Task_Actual_Completion_Date,
           due: naDay(x.Task_Plan_Completion_Date || x.PlanComplete), asap: /as soon as possible/i.test(String(x.Constraint || '')),
           desc: !!String(x.Task_Description || '').replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim() }));
         t.alloc += +x.Allocated_Hours || 0; t.actual += +x.Actual_Hours || 0;
         const u = String(x.UserName || '').trim();
+        // Each assignment's own status (people on one task can be at different ones).
+        if (x.TaskUserKeyPK) t.sts.push({ u, s: String(x.Assignment_Status || '').trim() });
         if (u) { if (t.who.split(', ').indexOf(u) < 0) t.who = (t.who ? t.who + ', ' : '') + u; if (!t.tuk || open(x)) t.tuk = x.TaskUserKeyPK; }
       });
       na.tasks = [...tasks.values()].filter(t => !t.done && t.tpct < 100);
@@ -5810,6 +5812,8 @@
       + '#uxa-na a{color:#1a6fb5;text-decoration:none;cursor:pointer;font-weight:500}#uxa-na a:hover{text-decoration:underline}'
       + '#uxa-na .na-proj{color:#667;font-size:12px}#uxa-na .na-num{white-space:nowrap}'
       + '#uxa-na .na-st{display:inline-block;padding:2px 8px;border-radius:10px;background:#fdecea;color:#a3261e;font-size:12px;white-space:nowrap}'
+      + '#uxa-na .na-stn{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:10px;background:#f1f1f3;color:#444;font-size:12px;white-space:nowrap}'
+      + '#uxa-na .na-stn i{width:7px;height:7px;border-radius:50%;display:inline-block}#uxa-na .na-stl{white-space:nowrap}#uxa-na .na-stl+.na-stl{margin-top:3px}#uxa-na .na-stw{color:#888;font-size:11px;margin-left:5px}'
       + '#uxa-na .na-late{color:#c0271d;font-weight:600;white-space:nowrap}#uxa-na .na-date{white-space:nowrap}#uxa-na .na-r{text-align:right}'
       + '#uxa-na .na-types{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 10px}'
       + '#uxa-na .na-type{font:inherit;display:inline-flex;align-items:center;gap:7px;padding:6px 12px;border:1px solid #d0d0d0;border-radius:16px;background:#fff;color:#334;cursor:pointer}'
@@ -5849,6 +5853,16 @@
       + (type.key === 'fix' ? naFlagSelect(pm) + `<label class="na-admin" data-opt="admin" title="Tasks your company skips here, such as project admin and accounting placeholders. The list is set in the MagicusPM portal, on the Features page."><input type="checkbox"${na.admin ? ' checked' : ''}> Include admin tasks</label>` : '')
       + (type.key === 'timeline' ? `<label class="na-admin" data-opt="ontime" title="Also list projects that are on time or have no due date"><input type="checkbox"${na.ontime ? ' checked' : ''}> Show on-time projects</label>` : '') + '</div>';
     const projCell = r => `<td><a class="na-num" data-go="proj" data-k="${esc(r.pk)}" href="${esc(urls.project(r.pk))}">${esc(r.num)}</a><div class="na-proj">${esc(r.proj)}</div></td>`;
+    // Fix list: the status of the task's assignment. One pill when everyone is at the same status, otherwise one line
+    // per person. An assignment with no status set says so.
+    const stPill = v => `<span class="na-stn"><i style="background:${esc(STATUS_COLORS[v] || '#bdbdbd')}"></i>${esc(v || 'No status')}</span>`;
+    const stCell = r => {
+      const seen = new Set();                                    // the same person can hold several slots at one status
+      const list = (r.sts || []).filter(a => { const k = a.u + '|' + a.s; if (seen.has(k)) return false; seen.add(k); return true; });
+      if (!list.length) return '';
+      if (new Set(list.map(a => a.s)).size === 1) return stPill(list[0].s);
+      return list.map(a => `<div class="na-stl">${stPill(a.s)}<span class="na-stw">${esc((a.u || 'No one').split(/\s+/)[0])}</span></div>`).join('');
+    };
     const dueCell = r => { const l = late(r.due); return `<td>${l > 0 ? `<span class="na-late">${esc(fmt(r.due))} · ${l}d late</span>` : `<span class="na-date">${esc(fmt(r.due))}</span>`}</td>`; };
     const label = r => esc((r.id ? r.id + ' - ' : '') + r.name);
     if (na.err) h += `<div class="na-msg na-err">${esc(na.err)}</div>`;
@@ -5873,12 +5887,12 @@
         + `<td>${esc(r.who)}</td><td>${esc(r.pm)}</td><td><span class="na-date">${esc(fmt(r.due))}</span></td><td class="na-r${d >= 7 ? ' na-late' : ''}">${d}</td></tr>`; }).join('')
       + '</tbody></table>';
     else h += `<div class="na-sub na-h">${esc(type.title)}, by project. Work it top to bottom; red labels first. Hover a label to see how to fix it.${na.hrsBusy ? ` Checking logged hours on ${na.hrsLeft} project${na.hrsLeft === 1 ? '' : 's'}…` : ''}</div>`
-      + '<table><thead><tr><th>Project</th><th>Task</th><th>Assigned to</th><th>Project manager</th><th>Plan complete</th><th>What to fix</th></tr></thead><tbody>'
+      + '<table><thead><tr><th>Project</th><th>Task</th><th>Assigned to</th><th>Status</th><th>Project manager</th><th>Plan complete</th><th>What to fix</th></tr></thead><tbody>'
       // With an assignee the assignment page is the quickest place to fix it; otherwise the schedule row.
       + rows.map(r => `<tr>${projCell(r)}<td>${r.tuk && r.who
           ? `<a data-go="asg" data-k="${esc(r.tuk)}" href="${esc(urls.assignment(r.tuk))}">${label(r)}</a>`
           : `<a data-go="task" data-k="${esc(r.pk)}" data-tk="${esc(r.tk)}" href="${esc(urls.task(r.pk, r.tk))}">${label(r)}</a>`}</td>`
-        + `<td>${esc(r.who)}</td><td>${esc(r.pm)}</td>${dueCell(r)}`
+        + `<td>${esc(r.who)}</td><td>${stCell(r)}</td><td>${esc(r.pm)}</td>${dueCell(r)}`
         + `<td>${NA_FLAGS.filter(f => r.flags.indexOf(f.key) >= 0).map(f => `<span class="na-flag${f.red ? ' red' : ''}" title="${esc(f.tip)}">${esc(f.label)}</span>`).join('')}</td></tr>`).join('')
       + '</tbody></table>';
     if (box.dataset.h !== h) { box.innerHTML = h; box.dataset.h = h; }
