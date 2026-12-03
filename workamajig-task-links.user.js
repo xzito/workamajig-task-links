@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.119.2';
+  const VERSION = '0.120.0';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -4698,7 +4698,7 @@
       + '.uxa-projfilter.uxa-pf-list .uxa-pf-search,.uxa-projfilter.uxa-pf-list .uxa-pf-due{display:none}menu.toolbar > .uxa-projfilter{margin:0 0 0 14px;flex:none;flex-wrap:nowrap}menu.toolbar > .uxa-projfilter .uxa-pf-search{width:170px}menu.toolbar > .uxa-projfilter select{max-width:260px}'
       // "Due this week" is a toggle pill so its on/off state is obvious; the real checkbox is hidden but drives :checked.
       + '.uxa-pf-due{display:inline-flex;align-items:center;gap:6px;cursor:pointer;user-select:none;font:inherit;font-size:13px;color:#445;padding:6px 11px;border:1px solid #d0d0d0;border-radius:8px;background:#fff}'
-      + '.uxa-pf-due input{position:absolute;opacity:0;width:0;height:0}'
+      + '.uxa-pf-due{position:relative}.uxa-pf-due input{position:absolute !important;opacity:0 !important;width:0 !important;height:0 !important;inset:auto !important;pointer-events:none !important}'
       + '.uxa-pf-due .uxa-pf-box{width:14px;height:14px;border:1.5px solid #b7bcc6;border-radius:4px;display:inline-flex;align-items:center;justify-content:center;color:#fff;font-size:10px;line-height:1}'
       + '.uxa-pf-due:has(input:checked){background:#eef6e6;border-color:#7ab51d;color:#3f6d12}'
       + '.uxa-pf-due:has(input:checked) .uxa-pf-box{background:#7ab51d;border-color:#7ab51d}'
@@ -5542,8 +5542,8 @@
   const PF_DEFAULT = 22;
   let pfShown = null;
   function ensurePfStyle() {
-    if (document.getElementById('uxa-pf-style')) return;
-    const st = document.createElement('style'); st.id = 'uxa-pf-style';
+    if (document.getElementById('uxa-pfocus-style')) return;   // NOT 'uxa-pf-style': that id belongs to the Today project filter
+    const st = document.createElement('style'); st.id = 'uxa-pfocus-style';
     // The scrim exists (invisible) on every open layer while the feature is on, so it can fade in and out instead of
     // popping: only its opacity changes. The page's own transition (Workamajig's slide) is left alone.
     st.textContent = 'html[data-uxa-pf] #pageContainer>page.open::after{content:"";position:absolute;inset:0;border-radius:inherit;background:rgba(0,0,0,var(--uxa-pf,.22));' +
@@ -5781,10 +5781,12 @@
   }
   async function naLoadHours() {
     if (na.hrsBusy || !na.tasks) return;
-    const pm = naScope().pm;
+    const sc0 = naScope(), pm = sc0.pm;
+    // Someone without the picker only needs the projects they have tasks on.
+    const own = sc0.canPick ? null : new Set((na.tasks || []).filter(t => naInvolved(t, naMe())).map(t => String(t.pk)));
     // Every project of the chosen project manager: the schedule is also the only place a task with NO assignment shows
     // up (the assignments report has no row for it), so each project is read once and kept for NA_CONV_TTL.
-    const want = [...new Set((na.projects || []).filter(p => !pm || p.pm === pm).map(p => String(p.pk)))]
+    const want = [...new Set((na.projects || []).filter(p => (!pm || p.pm === pm) && (!own || own.has(String(p.pk)))).map(p => String(p.pk)))]
       .filter(pk => { const h = na.hrs.get(pk); return !h || Date.now() - h.at > NA_CONV_TTL; });
     if (!want.length) return;
     na.hrsBusy = true; na.hrsLeft = want.length; naRender();
@@ -5924,10 +5926,19 @@
   }
   // A conversation still worth answering: not about a finished task or a finished project (see naLoad).
   const naConvLive = c => !(c.tk && na.doneTk && na.doneTk.has(c.tk)) && !(na.donePk && na.donePk.has(String(c.pk)));
+  // Who may look at other project managers' lists: Workamajig administrators (System.user.admin) and anyone who manages
+  // a project in this data. Everyone else gets no picker and only what involves them: assignments and tasks they are
+  // assigned to, and conversations they started. (The Timeline is per project, so it stays empty for them.)
+  const naIsAdminUser = () => !!(window.System && System.user && +System.user.admin);
+  const naInvolved = (r, me) => !!me && String(r.who || '').split(', ').indexOf(me) >= 0;
   // Which PM's projects to show: the saved choice, else you when you manage any of these projects, else everyone.
   function naScope() {
     const lists = { review: na.rows || [], fix: (na.fix || []).filter(r => (na.admin || !naSkipRow(r)) && (!na.flag || r.flags.indexOf(na.flag) >= 0)), reply: (na.convs || []).filter(naConvLive),
       timeline: (na.projects || []).filter(r => na.ontime || r.st === 'Red' || r.st === 'Yellow') };
+    const me0 = naMe();
+    const canPick = naIsAdminUser() || (na.projects || []).some(p => p.pm === me0);
+    if (!canPick && na.rows) { lists.review = lists.review.filter(r => naInvolved(r, me0)); lists.fix = lists.fix.filter(r => naInvolved(r, me0));
+      lists.reply = lists.reply.filter(r => naInvolved(r, me0)); lists.timeline = []; }
     const pms = new Map();
     // Counts are problems only: an on-time project shown by the "Show on-time projects" box is listed but not counted.
     const prob = r => !r.st || r.st === 'Red' || r.st === 'Yellow';
@@ -5935,7 +5946,7 @@
     if (na.pm === null && na.rows) {   // only once the data is in, or "you" is never found
       let s = null; try { s = localStorage.getItem(NA_LS); } catch (e) {} na.pm = s !== null ? s : (pms.has(naMe()) ? naMe() : ''); }
     if (na.type === null) { let s = null; try { s = localStorage.getItem(NA_LS + '.type'); } catch (e) {} if (s === 'nodesc') { s = 'fix'; na.flag = 'nodesc'; } na.type = NA_TYPES.some(t => t.key === s) ? s : 'review'; }
-    const pm = na.pm && pms.has(na.pm) ? na.pm : '';
+    const pm = canPick && na.pm && pms.has(na.pm) ? na.pm : '';
     const by = {}, n = {}; let total = 0;
     NA_TYPES.forEach(t => { by[t.key] = lists[t.key].filter(r => !pm || r.pm === pm); n[t.key] = by[t.key].filter(prob).length; total += n[t.key]; });
     // Optional project filter on the list being shown (after the project manager and flag filters). Not remembered.
@@ -5946,11 +5957,11 @@
     // whatever label is filtered (it used to follow the picker, so it changed while browsing someone else's list).
     // null = you manage no project in this data -> the tab shows no number.
     const me = naMe();
-    const mine = me && ((na.projects || []).some(p => p.pm === me) || pms.has(me))
+    const mine = !canPick ? (na.rows ? total : null) : me && ((na.projects || []).some(p => p.pm === me) || pms.has(me))
       ? (na.rows || []).filter(r => r.pm === me).length + (na.fix || []).filter(r => r.pm === me && !naSkipRow(r)).length
         + (na.convs || []).filter(r => r.pm === me && naConvLive(r)).length + (na.projects || []).filter(r => r.pm === me && (r.st === 'Red' || r.st === 'Yellow')).length
       : null;
-    return { pms, pm, by, n, total, mine, projs, proj, rows: proj ? cur.filter(r => String(r.pk) === proj) : cur };
+    return { pms, pm, by, n, total, mine, canPick, projs, proj, rows: proj ? cur.filter(r => String(r.pk) === proj) : cur };
   }
   function ensureNaStyle() {
     if (document.getElementById('uxa-na-style')) return;
@@ -6003,8 +6014,8 @@
   }
   function naRender() {
     const btn = document.querySelector('.uxa-na-tab');
-    const { pms, pm, n: counts, mine, rows, projs, proj } = naScope();
-    if (btn) { const n = btn.querySelector('.uxa-na-n'); const v = na.rows ? (mine == null ? '' : String(mine)) : '…'; if (n.textContent !== v) { n.textContent = v; n.dataset.n = v; n.title = v && v !== '…' ? 'On the projects you manage' : ''; } }
+    const { pms, pm, n: counts, mine, canPick, rows, projs, proj } = naScope();
+    if (btn) { const n = btn.querySelector('.uxa-na-n'); const v = na.rows ? (mine == null ? '' : String(mine)) : '…'; if (n.textContent !== v) { n.textContent = v; n.dataset.n = v; n.title = v && v !== '…' ? (canPick ? 'On the projects you manage' : 'On your own assignments and conversations') : ''; } }
     const box = document.getElementById('uxa-na');
     if (!box || !na.open) return;
     const fmt = d => d ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '';
@@ -6014,7 +6025,7 @@
     const all = [...pms.values()].reduce((a, b) => a + b, 0);
     box.classList.toggle('na-list', na.mode === 'list');
     let h = '<div class="na-bar">' + (na.mode === 'list' ? '<button type="button" class="na-back">← Back</button>' : '') + '<span class="na-title">Needs attention</span>';
-    if (na.rows && pms.size) h += `<select class="na-pm" aria-label="Project manager"><option value="">All project managers (${all})</option>`
+    if (na.rows && pms.size && canPick) h += `<select class="na-pm" aria-label="Project manager"><option value="">All project managers (${all})</option>`
       + [...pms.entries()].filter(([k]) => k).sort((a, b) => a[0].localeCompare(b[0])).map(([k, n]) => `<option value="${esc(k)}"${k === pm ? ' selected' : ''}>${esc(k)} (${n})</option>`).join('') + '</select>';
     h += `<button type="button" class="na-refresh">${na.loading ? 'Loading…' : 'Refresh'}</button>`;
     if (na.at) h += `<span class="na-sub">Updated ${new Date(na.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}.</span>`;
