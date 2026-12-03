@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.119.0';
+  const VERSION = '0.119.1';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -5931,13 +5931,21 @@
     const cur = by[na.type] || [], projs = new Map();
     cur.forEach(r => { const k = String(r.pk); const e = projs.get(k) || { num: r.num, proj: r.proj, n: 0 }; e.n++; projs.set(k, e); });
     const proj = na.proj && projs.has(na.proj) ? na.proj : '';
-    return { pms, pm, by, n, total, projs, proj, rows: proj ? cur.filter(r => String(r.pk) === proj) : cur };
+    // The number on the tab is always YOUR OWN: everything on the projects you manage, whoever is picked in the list and
+    // whatever label is filtered (it used to follow the picker, so it changed while browsing someone else's list).
+    // null = you manage no project in this data -> the tab shows no number.
+    const me = naMe();
+    const mine = me && ((na.projects || []).some(p => p.pm === me) || pms.has(me))
+      ? (na.rows || []).filter(r => r.pm === me).length + (na.fix || []).filter(r => r.pm === me && !naSkipRow(r)).length
+        + (na.convs || []).filter(r => r.pm === me).length + (na.projects || []).filter(r => r.pm === me && (r.st === 'Red' || r.st === 'Yellow')).length
+      : null;
+    return { pms, pm, by, n, total, mine, projs, proj, rows: proj ? cur.filter(r => String(r.pk) === proj) : cur };
   }
   function ensureNaStyle() {
     if (document.getElementById('uxa-na-style')) return;
     const s = document.createElement('style'); s.id = 'uxa-na-style';
     s.textContent = 'button.uxa-na-tab .uxa-na-n{display:inline-block;min-width:16px;margin-left:6px;padding:1px 5px;border-radius:9px;background:#d9342b;color:#fff;font:600 11px/14px -apple-system,Segoe UI,Roboto,sans-serif;text-align:center}'
-      + 'button.uxa-na-tab .uxa-na-n[data-n="0"]{background:#c9ccd3}'
+      + 'button.uxa-na-tab .uxa-na-n[data-n="0"]{background:#c9ccd3}.uxa-na-n:empty{display:none !important}'
       + 'div.uxa-na-row{display:flex;align-items:center;justify-content:space-between;gap:10px;height:33px;box-sizing:border-box;padding:4px 9px 4px 0;font-size:12px;line-height:25px;color:#333;cursor:pointer;border-radius:5px}'
       + 'div.uxa-na-row:hover{background:#f6f7f9}page[data-uxa-na] div.uxa-na-row{font-weight:600}'
       + 'div.uxa-na-row .uxa-na-n{flex:none;padding:2px 10px;border-radius:5px;font-weight:600;font-size:13px;line-height:20px;color:#fff;background:#d9342b}div.uxa-na-row .uxa-na-n[data-n="0"],div.uxa-na-row .uxa-na-n[data-n="…"]{color:#8a8a8a;background:#f2f2f2}'
@@ -5984,8 +5992,8 @@
   }
   function naRender() {
     const btn = document.querySelector('.uxa-na-tab');
-    const { pms, pm, n: counts, total, rows, projs, proj } = naScope();
-    if (btn) { const n = btn.querySelector('.uxa-na-n'); const v = na.rows ? String(total) : '…'; if (n.textContent !== v) { n.textContent = v; n.dataset.n = v; } }
+    const { pms, pm, n: counts, mine, rows, projs, proj } = naScope();
+    if (btn) { const n = btn.querySelector('.uxa-na-n'); const v = na.rows ? (mine == null ? '' : String(mine)) : '…'; if (n.textContent !== v) { n.textContent = v; n.dataset.n = v; n.title = v && v !== '…' ? 'On the projects you manage' : ''; } }
     const box = document.getElementById('uxa-na');
     if (!box || !na.open) return;
     const fmt = d => d ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '';
