@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.119.1';
+  const VERSION = '0.119.2';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -5880,6 +5880,15 @@
         return Object.assign(pr, { left, nOpen: pr.open.size, nOver, st: left == null ? 'None' : left < 0 ? 'Red' : (left <= 7 && nOver > 0) ? 'Yellow' : 'Green' });
       }).sort((a, b) => (order[a.st] - order[b.st]) || ((a.left == null ? 1e9 : a.left) - (b.left == null ? 1e9 : b.left)) || a.num.localeCompare(b.num));
       naMergeBare(); naFixBuild();                               // unassigned tasks already known from the project schedules
+      // Finished work, so "Waiting for a reply" can leave out conversations nobody needs to answer any more: a task is
+      // finished when it is at 100% / has an actual completion date, or every assignment on it is Completed; a project
+      // when it has assignments but no open task left. (The conversations call itself carries no completion data.)
+      const byTask = new Map();
+      all.forEach(x => { if (!x.TaskKey || +x.TaskType === 1) return; let e = byTask.get(String(x.TaskKey)); if (!e) byTask.set(String(x.TaskKey), e = { done: false, n: 0, open: 0 });
+        if (x.Task_Actual_Completion_Date || +(x.Task_Percentage_Complete != null ? x.Task_Percentage_Complete : x.PercComp) >= 100) e.done = true;
+        if (x.TaskUserKeyPK) { e.n++; if (!(/^completed$/i.test(String(x.Assignment_Status || '').trim()) || !open(x))) e.open++; } });
+      na.doneTk = new Set([...byTask].filter(([, e]) => e.done || (e.n > 0 && e.open === 0)).map(([k]) => k));
+      na.donePk = new Set(na.projects.filter(pr => pr.nOpen === 0).map(pr => String(pr.pk)));
       na.pmOf = new Map();                                       // ProjectKey -> project manager, for the conversations list
       all.forEach(x => { if (x.ProjectKey && !na.pmOf.has(String(x.ProjectKey))) na.pmOf.set(String(x.ProjectKey), String(x.Project_Manager || '').trim()); });
       if (na.convs) na.convs.forEach(c => { c.pm = na.pmOf.get(String(c.pk)) || ''; });
@@ -5903,7 +5912,7 @@
       na.convs = ((res.data && res.data.diary) || [])
         .filter(x => +x.ProjectKey > 0 && !(+x.ReplyCount > 0) && String(x.ActivityKey) === String(x.RootActivityKey || x.ActivityKey)
           && !/^\s*\u2705/.test(String(x.Subject || '')) && (naDay(x.DateAdded) || 0) >= c0)
-        .map(x => ({ rk: x.ActivityKey, pk: x.ProjectKey, num: String(x.ProjectNumber || '').trim(),
+        .map(x => ({ rk: x.ActivityKey, pk: x.ProjectKey, tk: +x.TaskKey > 0 ? String(x.TaskKey) : '', num: String(x.ProjectNumber || '').trim(),
           proj: String(x.ProjectFullName || '').replace(String(x.ProjectNumber || ''), '').replace(/^[\s-]+/, '').trim(),
           id: '', name: String(x.Subject || '(no subject)').trim(), who: String(x.OriginatorUserName || x.AddedByUserName || '').trim(),
           task: +x.TaskKey > 0 ? ((String(x.TaskID || '').trim() ? String(x.TaskID).trim() + ' - ' : '') + String(x.TaskName || '').trim()) : '',
@@ -5913,9 +5922,11 @@
     } catch (e) { na.convErr = (e && e.message) || String(e); }
     na.convLoading = false; naRender();
   }
+  // A conversation still worth answering: not about a finished task or a finished project (see naLoad).
+  const naConvLive = c => !(c.tk && na.doneTk && na.doneTk.has(c.tk)) && !(na.donePk && na.donePk.has(String(c.pk)));
   // Which PM's projects to show: the saved choice, else you when you manage any of these projects, else everyone.
   function naScope() {
-    const lists = { review: na.rows || [], fix: (na.fix || []).filter(r => (na.admin || !naSkipRow(r)) && (!na.flag || r.flags.indexOf(na.flag) >= 0)), reply: na.convs || [],
+    const lists = { review: na.rows || [], fix: (na.fix || []).filter(r => (na.admin || !naSkipRow(r)) && (!na.flag || r.flags.indexOf(na.flag) >= 0)), reply: (na.convs || []).filter(naConvLive),
       timeline: (na.projects || []).filter(r => na.ontime || r.st === 'Red' || r.st === 'Yellow') };
     const pms = new Map();
     // Counts are problems only: an on-time project shown by the "Show on-time projects" box is listed but not counted.
@@ -5937,7 +5948,7 @@
     const me = naMe();
     const mine = me && ((na.projects || []).some(p => p.pm === me) || pms.has(me))
       ? (na.rows || []).filter(r => r.pm === me).length + (na.fix || []).filter(r => r.pm === me && !naSkipRow(r)).length
-        + (na.convs || []).filter(r => r.pm === me).length + (na.projects || []).filter(r => r.pm === me && (r.st === 'Red' || r.st === 'Yellow')).length
+        + (na.convs || []).filter(r => r.pm === me && naConvLive(r)).length + (na.projects || []).filter(r => r.pm === me && (r.st === 'Red' || r.st === 'Yellow')).length
       : null;
     return { pms, pm, by, n, total, mine, projs, proj, rows: proj ? cur.filter(r => String(r.pk) === proj) : cur };
   }
@@ -6045,7 +6056,7 @@
         + `<td class="na-r${r.left != null && r.left < 0 ? ' na-late' : ''}">${r.left == null ? '' : r.left}</td>`
         + `<td class="na-r">${r.nOver ? `<a class="na-late" data-go="sched" data-k="${esc(r.pk)}" href="${esc(urls.schedule(r.pk))}" title="Open the project schedule">${r.nOver}</a>` : '0'}</td><td class="na-r">${r.nOpen}</td></tr>`).join('')
       + '</tbody></table>';
-    else if (type.key === 'reply') h += `<div class="na-sub na-h">Started in the last ${NA_CONV_DAYS} days with no reply yet, oldest first. A subject starting with ✅ is treated as info only and left out.${na.convLoading ? ' Refreshing…' : ''}</div>`
+    else if (type.key === 'reply') h += `<div class="na-sub na-h">Started in the last ${NA_CONV_DAYS} days with no reply yet, oldest first. Left out: subjects starting with ✅ (info only), and conversations on a finished task or project.${na.convLoading ? ' Refreshing…' : ''}</div>`
       + '<table><thead><tr><th>Project</th><th>Conversation</th><th>Started by</th><th>Project manager</th><th>Started</th><th class="na-r">Days waiting</th></tr></thead><tbody>'
       + rows.map(r => { const d = late(r.due); return `<tr>${projCell(r)}<td><a data-go="conv" data-k="${esc(r.rk)}" href="${esc(urls.thread(r.rk))}">${esc(r.name)}</a>${r.task ? `<div class="na-proj">${esc(r.task)}</div>` : ''}</td>`
         + `<td>${esc(r.who)}</td><td>${esc(r.pm)}</td><td><span class="na-date">${esc(fmt(r.due))}</span></td><td class="na-r${d >= 7 ? ' na-late' : ''}">${d}</td></tr>`; }).join('')
