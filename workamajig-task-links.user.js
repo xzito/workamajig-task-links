@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.120.0';
+  const VERSION = '0.120.1';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -4692,7 +4692,7 @@
       + ".uxa-projfilter select{font:inherit;font-size:13px;color:#222;padding:6px 26px 6px 10px;border:1px solid #d0d0d0;border-radius:8px;background:#fff;max-width:240px;cursor:pointer;appearance:none;-webkit-appearance:none;background-image:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23667788' stroke-width='1.5'/%3E%3C/svg%3E\");background-repeat:no-repeat;background-position:right 9px center;background-size:9px 6px}"
       + '.uxa-projfilter select:focus,.uxa-pf-search:focus{outline:none;border-color:#7ab51d;box-shadow:0 0 0 3px rgba(122,181,29,.15)}'
       + '.uxa-pf-search{font:inherit;font-size:13px;color:#222;padding:6px 10px;border:1px solid #d0d0d0;border-radius:8px;background:#fff;width:200px}'
-      + '.uxa-pf-search::placeholder{color:#9aa}'
+      + '.uxa-pf-search::placeholder{color:#9aa}.uxa-projfilter.uxa-pf-nat .uxa-pf-search{display:none}'
       + '.uxa-projfilter select.uxa-pf-on{border-color:#7ab51d;background-color:#eef6e6;color:#3f6d12;font-weight:600}'
       // In the board layout the Tasks search row is hidden, so the filter sits in the top toolbar instead.
       + '.uxa-projfilter.uxa-pf-list .uxa-pf-search,.uxa-projfilter.uxa-pf-list .uxa-pf-due{display:none}menu.toolbar > .uxa-projfilter{margin:0 0 0 14px;flex:none;flex-wrap:nowrap}menu.toolbar > .uxa-projfilter .uxa-pf-search{width:170px}menu.toolbar > .uxa-projfilter select{max-width:260px}'
@@ -4778,6 +4778,11 @@
       });
     }
     wrap.classList.toggle('uxa-pf-list', listLayout);          // list: dropdown only (the native search is right there)
+    // Card layout: Workamajig's own Search box sits right above and matches the same text (project, client, task), so
+    // ours would be a second search doing the same job. Ours shows only where the native one is hidden (board layout).
+    const natVis = !!(anchor && anchor.offsetParent !== null);
+    wrap.classList.toggle('uxa-pf-nat', natVis);
+    if (natVis && creativeSearch) { creativeSearch = ''; wrap.querySelector('.uxa-pf-search').value = ''; }
     if (wrap.parentElement !== host) {                          // first insert, or the user switched layouts
       const sp = host.matches('menu.toolbar') ? host.querySelector(':scope > .spacer') : null;   // toolbar: left group, before the view switches
       host.insertBefore(wrap, sp);
