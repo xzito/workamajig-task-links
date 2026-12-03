@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.118.0';
+  const VERSION = '0.119.0';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -1564,6 +1564,45 @@
     if (res.errors && res.errors.length) throw new Error(res.errors.map(e => e.message).join('; '));
     scheduleCache.delete(String(projectKey));
     return pct;
+  }
+
+  // Mark a task complete when every assignment already says Completed: one schedule save that puts each of its
+  // assignments and the task itself at 100% with today as the actual completion date (and an actual start where there
+  // is none), which is what a task completed in Workamajig itself carries. Setting only the assignments does not roll
+  // up to the task. Refuses if an assignment is no longer Completed (someone reopened it since the list loaded).
+  async function completeTask(projectKey, taskKey) {
+    projectKey = Number(projectKey); taskKey = Number(taskKey);
+    const init = await call('Modules.Projects.Schedule', 'initSchedule', { loaded: true, ProjectKey: projectKey });
+    const project = init.project;
+    if (!project || !project.ProjectKey) throw new Error('could not load the project');
+    if (project.ScheduleLockedByKey) throw new Error('the schedule is currently locked for editing');
+    const sched = await call('Modules.Projects.Schedule', 'getSchedule', {
+      projectKey, searchKeys: null, includeTransactions: false, loadBucketDetail: false,
+      application: SCHED_APP, performRecalc: false, fromNotification: false, origData: null
+    });
+    const row = (sched.tasks || []).find(t => t.TaskKey === taskKey);
+    if (!row) throw new Error('task not found in the schedule');
+    const tus = (sched.projectTaskUserData || []).filter(x => x.TaskKey === taskKey);
+    if (tus.some(x => !/^completed$/i.test(String(x.StatusName || '').trim()))) throw new Error('an assignment on this task is no longer Completed; refresh the list');
+    const n = new Date(), today = n.getFullYear() + '-' + String(n.getMonth() + 1).padStart(2, '0') + '-' + String(n.getDate()).padStart(2, '0');
+    const stamp = (x, planStart) => {
+      const ps = String(planStart || '').slice(0, 10);
+      if (!x.ActStart) x.ActStart = (ps && ps <= today ? ps : today) + 'T00:00:00';
+      if (!x.ActComplete) x.ActComplete = today + 'T00:00:00';
+      x.PercComp = 100; x.rowstate = 'US';
+    };
+    const upd = tus.filter(x => +x.PercComp < 100 || !x.ActComplete);
+    upd.forEach(x => stamp(x, x.APlanStart || row.PlanStart));
+    stamp(row, row.PlanStart);
+    const res = await call('Modules.Projects.Schedule', 'updateScheduleDM', {
+      project, projectKey, tasksDM: { insertedItems: [], updatedItems: [row], deletedItems: [] },
+      taskUsersDM: { insertedItems: [], updatedItems: upd, deletedItems: [] },
+      predsDM: { insertedItems: [], updatedItems: [], deletedItems: [] },
+      removeProjectUsers: [], addedAssignments: [], tasksFromTemplate: 0,
+      scheduleSessionID: sched.scheduleSessionID, newMods: null, poUpdateList: []
+    }, true);
+    if (res.errors && res.errors.length) throw new Error(res.errors.map(e => e.message).join('; '));
+    scheduleCache.delete(String(projectKey));
   }
 
   // Set a task's due date the same way saveTaskDescription writes a description: a fresh task row from getSchedule with
@@ -5693,6 +5732,8 @@
     { key: 'unassigned', label: 'No one assigned', red: true, tip: 'Nobody is assigned (no assignment at all, or a slot with a role but no person), so no one owns it and it shows on nobody’s Today. Assign the person doing the work.' },
     { key: 'nohours', label: 'No hours planned', tip: 'No estimated hours and no allocated hours. Add allocated hours on the assignment.' },
     { key: 'notupdated', label: '% complete not updated', tip: 'Time is logged but the task is still at 0%. Update % complete to where the work really is.' },
+    { key: 'alldone', label: 'Assignments done, task still open', tip: 'Every assignment is marked Completed, but the task is under 100%, so it still counts as open.' },
+    { key: 'nostatus', label: 'No status set', tip: 'An assignment has no status, so nobody can tell whether the work has started. Set one.' },
     { key: 'nodesc', label: 'No description', tip: 'The description is empty. Add what to do and what “done” looks like.' },
     { key: 'template', label: 'Template text left in name', tip: 'The name still has placeholder text like “[Month]”. Rename the task.' }
   ];
@@ -5711,6 +5752,10 @@
       if (!t.who) f.push('unassigned');
       if (!(t.est > 0) && !(t.alloc > 0)) f.push('nohours');
       if (t.actual > 0 && t.tpct === 0) f.push('notupdated');
+      // Every assignment says Completed while the task is still open. Not for one occurrence of a recurring task
+      // (name ends "[[Dec-7]]"): Workamajig manages those statuses as a series.
+      if (t.sts && t.sts.length && t.sts.some(a => a.u) && t.sts.every(a => /^completed$/i.test(a.s)) && !/\[\[[^\]]*\]\]\s*$/.test(t.name)) f.push('alldone');
+      if (t.sts && t.sts.some(a => a.u && a.open && !a.s)) f.push('nostatus');
       if (!t.desc) f.push('nodesc');
       if (/\[(Month|Insert|Add|Client|Date|Name|Yr|XX)/i.test(t.name)) f.push('template');
       t.flags = f;
@@ -5808,7 +5853,7 @@
         t.alloc += +x.Allocated_Hours || 0; t.actual += +x.Actual_Hours || 0;
         const u = String(x.UserName || '').trim();
         // Each assignment's own status (people on one task can be at different ones).
-        if (x.TaskUserKeyPK) t.sts.push({ u, s: String(x.Assignment_Status || '').trim() });
+        if (x.TaskUserKeyPK) t.sts.push({ u, s: String(x.Assignment_Status || '').trim(), k: x.TaskUserKeyPK, open: open(x), pc: +x.Assignment_Percentage_Complete || 0 });
         if (x.TaskUserKeyPK && !u && open(x) && !t.slot) { t.slot = x.TaskUserKeyPK; t.slotHours = +x.Allocated_Hours || 0; }   // an empty role slot to fill
         if (u) { if (t.who.split(', ').indexOf(u) < 0) t.who = (t.who ? t.who + ', ' : '') + u; if (!t.tuk || open(x)) t.tuk = x.TaskUserKeyPK; }
       });
@@ -6116,8 +6161,9 @@
   //   No description -> type one.   No one assigned -> person + planned hours (a new assignment when the task has
   //   none; fillAssignmentSlot when it has an empty role slot).   No hours planned -> hours on the assignment (or assign first).
   //   Overdue -> new due date.   Date rolled to today -> a real due date, pinned ("Must Finish On").
-  //   Template text left in name -> rename (saveTaskName).   % complete not updated -> percent on the assignment.
-  const NA_FIX_TITLE = { nodesc: 'Add a description', unassigned: 'Assign someone', nohours: 'Plan the hours', overdue: 'Change the due date', rolled: 'Set a real due date', notupdated: 'Update % complete', template: 'Rename the task' };
+  //   Template text left in name -> rename (saveTaskName).   No status set -> a status for every open assignment that
+  //   has none (updateAssignmentStatus, like the board).   Assignments done, task still open -> completeTask.   % complete not updated -> percent on the assignment.
+  const NA_FIX_TITLE = { nodesc: 'Add a description', unassigned: 'Assign someone', nohours: 'Plan the hours', overdue: 'Change the due date', rolled: 'Set a real due date', notupdated: 'Update % complete', template: 'Rename the task', nostatus: 'Set the status', alldone: 'Mark the task complete' };
   function naCanFix(r, key) {
     if (!NA_FIX_TITLE[key]) return false;
     const slots = !!(r.sts && r.sts.length);
@@ -6149,6 +6195,9 @@
         + `<label>Due date<input class="f-date" type="date" value="" min="${today}"></label>`,
       template: '<div class="p-n">The name still has placeholder text in [brackets] from the template. Replace it with the real thing.</div>'
         + `<label>Task name<input class="f-name" type="text" maxlength="200" value="${esc(r.name)}"></label>`,
+      nostatus: (() => { const w = (r.sts || []).filter(a => a.u && a.open && !a.s).map(a => a.u); return `<div class="p-n">Sets the status for ${esc(w.length > 1 ? w.length + ' people: ' + w.join(', ') : (w[0] || 'the assignment'))}.</div>`; })()
+        + '<label>Status<select class="f-status"><option value="">Loading statuses…</option></select></label>',
+      alldone: '<div class="p-n">Every assignment on this task is marked Completed, but the task itself was never set to 100%, so Workamajig still counts it as open. Saving puts the task and its assignments at 100%, completed today.</div>',
       notupdated: `<label>% complete (${Math.round(r.actual * 100) / 100}h logged so far)<input class="f-pct" type="number" min="1" max="100" step="1" value=""></label>`
     };
     pop.innerHTML = `<div class="p-h">${esc(NA_FIX_TITLE[key])}</div><div class="p-t">${esc(r.num)} · ${esc((r.id ? r.id + ' - ' : '') + r.name)}</div>`
@@ -6163,6 +6212,11 @@
       const people = (sc.users || []).filter(u => !u.ClientVendorLogin && u.UserName).sort((a, b2) => a.UserName.localeCompare(b2.UserName));
       sel.innerHTML = '<option value="">Choose a person…</option>' + people.map(u => `<option value="${esc(u.UserKey)}">${esc(u.UserName)}</option>`).join('');
     }).catch(() => msg('Could not load the people on this project.'));
+    if (key === 'nostatus') getSchedule(r.pk).then(sc => {
+      const sel = q('.f-status'); if (!sel) return;
+      const sts = (sc.raw && sc.raw.taskUserStatus) || [];
+      sel.innerHTML = '<option value="">Choose a status…</option>' + sts.map(x => `<option value="${esc(x.k)}">${esc(x.l || '')}</option>`).join('');
+    }).catch(() => msg('Could not load the statuses of this project.'));
     const first = q('textarea,select,input'); if (first) setTimeout(() => { first.focus(); if (first.classList.contains('f-name')) { const m = /\[[^\]]*\]?/.exec(first.value); if (m) first.setSelectionRange(m.index, m.index + m[0].length); } }, 0);
     document.addEventListener('keydown', naPopKey, true); document.addEventListener('mousedown', naPopOut, true);
     q('.p-cancel').addEventListener('click', naPopClose);
@@ -6190,7 +6244,7 @@
             const h = na.hrs.get(String(r.pk)); if (h && h.bare) h.bare = h.bare.filter(x => String(x.tk) !== String(r.tk));
             // The new assignment's key, so later fixes on this row (hours, %) and the link have it.
             try { const sc = await getSchedule(r.pk); const sl = (sc.slots.get(Number(r.tk)) || sc.slots.get(r.tk) || []).find(x => Number(x.userKey) === uk);
-              if (sl) { r.tuk = sl.taskUserKey; r.sts = [{ u: name, s: String(sl.status || '').split(' · ').pop() }]; } } catch (e) {}
+              if (sl) { r.tuk = sl.taskUserKey; r.sts = [{ u: name, s: String(sl.status || '').split(' · ').pop(), k: sl.taskUserKey, open: true, pc: 0 }]; } } catch (e) {}
           };
         } else if (key === 'nohours') {
           const hours = Number(q('.f-hours').value);
@@ -6211,6 +6265,30 @@
                 && x.APlanComplete && String(x.APlanComplete).slice(0, 10) < d);
               for (const tu of late) { const st = String(tu.APlanStart || '').slice(0, 10); await saveAssignmentDates(r.pk, tu.TaskUserKey, st && st <= d ? st : d, d); }
             } catch (e) { note = 'Task date saved, but an assignment date could not be moved: ' + ((e && e.message) || e); }
+          };
+        } else if (key === 'nostatus') {
+          const sel = q('.f-status'), sk = Number(sel.value);
+          if (!(sk > 0)) return msg('Choose a status.');
+          const label = sel.options[sel.selectedIndex].textContent, defPct = statusDefaultPct(label);
+          done = async () => {
+            for (const a of (r.sts || []).filter(x => x.u && x.open && !x.s)) {
+              const res = await call('WJAPP.Modules.Project.Traffic', 'updateAssignmentStatus', { TaskUserKey: Number(a.k), TaskUserStatusKey: sk }, true);
+              if (res.errors && res.errors.length) throw new Error(res.errors.map(x => x.message).join('; '));
+              a.s = label;
+              // Workamajig's default % for the status, as the board does; never lowers a percent someone already entered.
+              if (defPct != null && defPct > a.pc) { try { await saveAssignmentPercComp(r.pk, a.k, defPct); a.pc = defPct; } catch (e) { note = 'Status saved, but % complete could not be updated: ' + ((e && e.message) || e); } }
+              if (a.pc >= 100) a.open = false;
+            }
+            scheduleCache.delete(String(r.pk));
+            if ((r.sts || []).every(x => x.pc >= 100)) na.tasks = (na.tasks || []).filter(x => x !== r);
+          };
+        } else if (key === 'alldone') {
+          done = async () => {
+            await completeTask(r.pk, r.tk);
+            const sc = await schedRead(r.pk);
+            const t = (sc.tasks || []).find(x => String(x.TaskKey) === String(r.tk));
+            if (t && +t.PercComp < 100) throw new Error('Workamajig still has the task at ' + Math.round(+t.PercComp || 0) + '%. Open the task to finish it.');
+            na.tasks = (na.tasks || []).filter(x => x !== r);
           };
         } else if (key === 'template') {
           const name = q('.f-name').value.replace(/\s+/g, ' ').trim();
