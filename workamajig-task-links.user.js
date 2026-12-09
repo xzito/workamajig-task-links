@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.122.0';
+  const VERSION = '0.123.0';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -5731,6 +5731,15 @@
   const MB_FILTER = { ClientKeys: '', ClientNames: '', OfficeKeys: '', OfficeNames: '', OfficeID: '', ProjectTypeKey: '', ProjectTypeName: '', ProjectStatusKey: '', ProjectStatusName: '',
     ProjectBillingStatusKey: '-1', ProjectBillingStatusName: 'All', GLCompanyKey: -1, GLCompanyID: 'All', GLCompanyName: 'All', OpenAssignments: 0, OnlyProjectsOnTeam: 0, IAmAM: 0, IAmPM: 0, IAmBM: 0,
     OnlyYourOpenAssignments: 0, IncludePlanningProjects: 0, GroupBy: 'CustomerFullName', GroupByLabel: 'Client', SortByLabel: 'Project Number', SortBy: 'ProjectNumber', BudgetWarning: 70, GroupByDir: 'ASC', SortByDir: 'ASC' };
+  // Closed months. The extension build keeps each month's allowance on the MagicusPM backend (mbStore is rewritten by the
+  // sync to call it): while a month is current its allowance is reported, and once the month has passed that figure is
+  // fixed. A budget change mid-contract then re-divides only what is left:
+  //     this month's base = (budget − allowances of the closed months) ÷ months left
+  // A closed month with no stored figure counts at budget ÷ months, so without storage (the standalone userscript, or a
+  // project marked only recently) this is simply budget ÷ months, as before.
+  function mbStore(op, rows) { return Promise.resolve(null); }
+  const mbYm = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+  const mbFmt = (unit, v) => unit === 'h' ? (Math.round(v * 10) / 10).toLocaleString('en-US') + ' h' : '$' + Math.round(v).toLocaleString('en-US');
   let mbTranDef = null;
   async function mbLabor(from, to) {
     const RM = 'WJ.Reports.Framework.Platinum.ReportingManager';
@@ -5774,18 +5783,30 @@
           let e = sums.get(String(x.ProjectKey)); if (!e) sums.set(String(x.ProjectKey), e = { ch: 0, cd: 0, bh: 0, bd: 0 });
           if (d >= m0) { e.ch += +x.Quantity || 0; e.cd += +x.Billable_Amount || 0; } else { e.bh += +x.Quantity || 0; e.bd += +x.Billable_Amount || 0; }
         });
+        const snaps = new Map();                                 // ProjectKey -> Map(YYYY-MM -> stored allowance)
+        try {
+          const sv = await mbStore('get');
+          ((sv && sv.rows) || []).forEach(x => { let m = snaps.get(String(x.projectKey)); if (!m) snaps.set(String(x.projectKey), m = new Map()); m.set(String(x.month), x); });
+        } catch (e) {}
+        const puts = [];
         const frac = now.getDate() / m1.getDate(), order = { Red: 0, Yellow: 1, Green: 2 };
         na.budget = progs.map(p => {
           const st0 = naDay(p.ProjectStartDate), en = naDay(p.ProjectDueDate);
           const months = st0 && en && en >= st0 ? (en.getFullYear() - st0.getFullYear()) * 12 + en.getMonth() - st0.getMonth() + 1 : 0;
           const useH = +p.CurrentBudgetHours > 0, total = useH ? +p.CurrentBudgetHours : (+p.CurrentBudgetLaborGross || 0);
           const e = sums.get(String(p.ProjectKey)) || { ch: 0, cd: 0, bh: 0, bd: 0 }, used = useH ? e.ch : e.cd;
-          const carry = mbCarry(p[tok]), base = months ? total / months : 0;
-          let allow = base, carried = 0;
-          if (carry && months && st0) {
-            const elapsed = Math.max(0, (m0.getFullYear() - st0.getFullYear()) * 12 + m0.getMonth() - st0.getMonth());
-            carried = elapsed * base - (useH ? e.bh : e.bd); allow = Math.max(0, base + carried);
+          const carry = mbCarry(p[tok]), flat = months ? total / months : 0, unit = useH ? 'h' : '$';
+          // Closed months inside the contract: their stored allowance where we have one, else the flat share.
+          const elapsed = months && st0 ? Math.min(months, Math.max(0, (m0.getFullYear() - st0.getFullYear()) * 12 + m0.getMonth() - st0.getMonth())) : 0;
+          const sm = snaps.get(String(p.ProjectKey));
+          let closed = 0, frozen = 0;
+          for (let i = 0; i < elapsed; i++) {
+            const sn = sm && sm.get(mbYm(new Date(st0.getFullYear(), st0.getMonth() + i, 1)));
+            if (sn && sn.unit === unit && isFinite(+sn.base)) { closed += +sn.base; frozen++; } else closed += flat;
           }
+          const base = !months ? 0 : (months - elapsed > 0 ? Math.max(0, (total - closed) / (months - elapsed)) : flat);
+          let allow = base, carried = 0;
+          if (carry && months && st0) { carried = closed - (useH ? e.bh : e.bd); allow = Math.max(0, base + carried); }
           const inRange = !!(st0 && en && m1 >= new Date(st0.getFullYear(), st0.getMonth(), 1) && m0 <= en);
           let st, why;
           if (!total) { st = 'Yellow'; why = 'No labor budget on the project'; }
@@ -5795,14 +5816,42 @@
           else if (allow > 0 && used / allow >= 0.5 && used / allow > frac + 0.15) { st = 'Yellow'; why = 'On pace to go over'; }
           else { st = 'Green'; why = 'Within budget'; }
           const num = String(p.ProjectNumber || '').trim();
-          return { pk: p.ProjectKey, num, proj: String(p.ProjectFullName || '').replace(num, '').replace(/^[\s-]+/, '').trim(), pm: String(p.ProjectManagerName || '').trim(), id: '', name: '',
-            st, why, used, allow, base, carried, carry, months, total, unit: useH ? 'h' : '$', frac,
+          if (months && total && inRange) puts.push({ projectKey: String(p.ProjectKey), month: mbYm(m0), base: Math.round(base * 10000) / 10000, unit, total, months });
+          return { frozen, pk: p.ProjectKey, num, proj: String(p.ProjectFullName || '').replace(num, '').replace(/^[\s-]+/, '').trim(), pm: String(p.ProjectManagerName || '').trim(), id: '', name: '',
+            st, why, used, allow, base, carried, carry, months, total, unit, frac,
             all: useH ? (+p.ActualHours || 0) : (+p.TotalLaborGross || 0) };
         }).sort((a, b) => (order[a.st] - order[b.st]) || ((b.allow ? b.used / b.allow : 0) - (a.allow ? a.used / a.allow : 0)) || a.num.localeCompare(b.num));
+        if (puts.length) { try { Promise.resolve(mbStore('put', puts)).catch(() => {}); } catch (e) {} }
       }
       na.budgetAt = Date.now();
     } catch (e) { na.budgetErr = (e && e.message) || String(e); }
     na.budgetBusy = false; naRender();
+  }
+  // Projects list: the same figure, as a small chip under the project name of each monthly program ("Dec: 6.8 h of 10 h"),
+  // so the monthly picture is visible where budgets are usually checked. Loads the list data on its own (15 min cache).
+  function monthlyChipTick() {
+    const grid = document.getElementById('grdProductionDash');
+    if (!monthlyBudgetOn() || !grid || grid.offsetParent === null) { document.querySelectorAll('.uxa-mchip').forEach(e => e.remove()); return; }
+    if (!na.budgetBusy && ((!na.budget && !na.budgetErr) || (na.budget && Date.now() - (na.budgetAt || 0) > NA_CONV_TTL))) mbLoad();
+    if (!na.budget) return;
+    if (!document.getElementById('uxa-mchip-style')) {
+      const st = document.createElement('style'); st.id = 'uxa-mchip-style';
+      st.textContent = '.uxa-mchip{display:inline-block;margin:3px 0 0;padding:1px 7px;border-radius:9px;font:600 10px/14px -apple-system,Segoe UI,Roboto,sans-serif;white-space:nowrap;cursor:default}'
+        + '.uxa-mchip.Red{background:#fde8e6;color:#b3261e}.uxa-mchip.Yellow{background:#fdf1d8;color:#8a5a00}.uxa-mchip.Green{background:#e6f4ea;color:#1e7b34}';
+      document.head.appendChild(st);
+    }
+    const by = new Map(na.budget.map(r => [String(r.pk), r])), mon = new Date().toLocaleDateString('en-US', { month: 'short' });
+    grid.querySelectorAll('grid-row.datarow[data-key]').forEach(row => {
+      const r = by.get(row.getAttribute('data-key')), chip = row.querySelector('.uxa-mchip');
+      const cell = row.querySelector('grid-cell[data-idx="0"]:not(.header)') || row.querySelector('grid-cell[data-idx]:not(.header)');
+      if (!r || !cell || !r.months || !r.total) { if (chip) chip.remove(); return; }
+      const txt = mon + ': ' + mbFmt(r.unit, r.used) + ' of ' + mbFmt(r.unit, r.allow), sig = r.st + '|' + txt;
+      if (chip && chip.dataset.sig === sig && chip.parentElement === cell) return;
+      if (chip) chip.remove();
+      const c = document.createElement('div'); c.className = 'uxa-mchip ' + r.st; c.dataset.sig = sig; c.textContent = txt;
+      c.title = r.why + '. This month’s labor against the monthly budget (MagicusPM).';
+      cell.appendChild(c);
+    });
   }
 
   // Tasks the Fix list skips: project admin / accounting placeholders that never need a description, hours or an assignee.
@@ -6188,7 +6237,7 @@
         + '<table><thead><tr><th>Project</th><th>Project manager</th><th>Status</th><th>This month</th><th class="na-r">Month’s budget</th><th class="na-r">Whole project</th></tr></thead><tbody>'
         + rows.map(r => `<tr>${projCell(r)}<td>${esc(r.pm)}</td><td><b class="na-pill ${r.st}">${r.st === 'Red' ? 'Over' : r.st === 'Yellow' ? 'Watch' : 'OK'}</b><div class="na-proj">${esc(r.why)}</div></td>`
           + `<td>${bar(r)}<div class="na-proj">${esc(mf(r, r.used))} used${r.allow > 0 ? ' · ' + Math.round(r.used / r.allow * 100) + '%' : ''}</div></td>`
-          + `<td class="na-r">${r.months && r.total ? esc(mf(r, r.allow)) : '—'}<div class="na-proj">${r.months && r.total ? (r.carry ? esc(mf(r, r.base)) + (r.carried >= 0 ? ' + ' : ' − ') + esc(mf(r, Math.abs(r.carried))) + ' carried' : 'no carry over') : ''}</div></td>`
+          + `<td class="na-r"${r.frozen ? ` title="${r.frozen} earlier month${r.frozen === 1 ? '' : 's'} kept at the budget recorded then"` : ''}>${r.months && r.total ? esc(mf(r, r.allow)) : '—'}<div class="na-proj">${r.months && r.total ? (r.carry ? esc(mf(r, r.base)) + (r.carried >= 0 ? ' + ' : ' − ') + esc(mf(r, Math.abs(r.carried))) + ' carried' : 'no carry over') : ''}</div></td>`
           + `<td class="na-r">${r.total ? esc(mf(r, r.all)) + ' of ' + esc(mf(r, r.total)) : '—'}<div class="na-proj">${r.months ? r.months + ' month' + (r.months === 1 ? '' : 's') : ''}</div></td></tr>`).join('')
         + '</tbody></table>';
     }
@@ -6784,6 +6833,7 @@
     headerFitTick();
     needsAttentionTick();
     mailTaskTick();
+    monthlyChipTick();
   }
   function start() {
     if (window.__uxaT) return; // another instance is already handling this page; don't double-run
