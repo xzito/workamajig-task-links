@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.121.0';
+  const VERSION = '0.121.2';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -6355,8 +6355,9 @@
   // and print the task as plain text. The extension's Gmail script turns that task line into a link to
   //   <Workamajig>/platinum/#uxa-task=<project number>~<task ID>~<task name>     (each part URL-encoded)
   // and this is the Workamajig half: stash the request (it survives the sign-in page in the same tab), then, once the
-  // app is up, find the project by NUMBER with the Assignments report (one filtered call), find the task in its
-  // schedule by ID (then by name), and open the schedule on it with the existing pending-task spotlight.
+  // app is up, find the project by NUMBER with the Projects list report (one filtered call), find the task in its
+  // schedule by ID (then by name), and open its assignment page (your own assignment when you have one). A task with
+  // no assignment opens the schedule on it with the existing pending-task spotlight instead.
   // Read-only. Gated via mailTaskLinksOn() (sync rewrites it to ON('links.gmail')).
   function mailTaskLinksOn() { return true; }
   const MAIL_SS = 'uxa.mailTask';
@@ -6367,19 +6368,52 @@
     try { sessionStorage.setItem(MAIL_SS, m[1]); } catch (e) {}
     try { history.replaceState(history.state, '', location.pathname + location.search); } catch (e) {}
   }
+  // Project number -> ProjectKey with Workamajig's Projects list report (one filtered call, ~0.2 s). Its saved views
+  // carry their own filters (status, type, dates), so we take any view's definition and replace ALL its conditions with
+  // "Project Number Like <number>": that also finds a finished or closed project. (The Assignments report does not:
+  // a project whose work is all done has no rows there.)
+  let mailProjDef = null;
+  async function mailProjectKey(num) {
+    const RM = 'WJ.Reports.Framework.Platinum.ReportingManager';
+    const norm = v => String(v || '').replace(/\s+/g, ' ').trim().toLowerCase();
+    if (!mailProjDef) {
+      const v = await call(RM, 'getViews', { reportID: 'ProjectList' });
+      const views = (v.views || []).filter(x => x && x.reportKey);
+      if (!views.length) throw new Error('no Projects list view is available to look the project up');
+      const d = await call(RM, 'loadReport', { reportKey: (views.find(x => +x.reportType === 1) || views[0]).reportKey });
+      if (!d || !d.view) throw new Error('could not load the Projects list');
+      mailProjDef = JSON.parse(JSON.stringify(d));
+    }
+    const def = JSON.parse(JSON.stringify(mailProjDef));
+    def.conditions = { nodeName: 'conditions', children: [{ calculated: '0', dataType: 'String', conditionName: 'Like', andOr: 'or', andOrLabel: 'OR', condition: '9', Key: '1', inputType: 'text',
+      parameter1: num, parameter2: '', dataTypeLabel: 'Text', prompt: '0', batch: '0', calcAfter: '0', nodeName: 'condition', promptText: 'Project Number Like', values: '1', name: 'Project Number' }] };
+    def.groups = { nodeName: 'groups', children: [] }; def.run = ''; def.rows = [];
+    const r = await call(RM, 'runListing', { report: def, restrictOptions: {}, dynamicOptions: {}, searchText: '', ExportType: 0, AutoPrint: false }, true);
+    if (r.errors && r.errors.length) throw new Error('Workamajig could not look the project up');
+    const row = ((r.data && r.data.rows) || []).find(x => norm(x.ProjectNumber || x.Project_Number) === norm(num));
+    return row && row.ProjectKey ? Number(row.ProjectKey) : 0;
+  }
   async function mailTaskResolve(num, id, name) {
     const norm = v => String(v || '').replace(/\s+/g, ' ').trim().toLowerCase();
-    const rows = await naRun([{ calculated: '0', dataType: 'String', conditionName: 'Like', andOr: 'or', andOrLabel: 'OR', condition: '9', Key: '1', inputType: 'text',
-      parameter1: num, parameter2: '', dataTypeLabel: 'Text', prompt: '0', batch: '0', calcAfter: '0', nodeName: 'condition', promptText: 'Project Number Like', values: '1', name: 'Project Number' }]);
-    const row = rows.find(x => norm(x.ProjectNumber || x.Project_Number) === norm(num));
-    if (!row || !row.ProjectKey) return { pk: 0, tk: 0 };
-    const pk = Number(row.ProjectKey);
+    const pk = await mailProjectKey(num);
+    if (!pk) return { pk: 0, tk: 0 };
     const d = await call('Modules.Projects.Schedule', 'getSchedule', { projectKey: pk, searchKeys: null, includeTransactions: false,
       loadBucketDetail: false, application: SCHED_APP, performRecalc: false, fromNotification: false, origData: null });
     const tasks = d.tasks || [];
     const byId = id ? tasks.filter(t => norm(t.TaskID) === norm(id)) : [];
     const t = (byId.length > 1 ? byId.find(x => norm(x.TaskName) === norm(name)) : null) || byId[0] || (name ? tasks.find(x => norm(x.TaskName) === norm(name)) : null);
-    return { pk, tk: t ? t.TaskKey : 0 };
+    // The assignment page is the destination. A task can have several assignments: prefer your own, then an open one
+    // with a person on it, then any. None at all -> tuk 0 and the caller falls back to the schedule.
+    let tuk = 0;
+    if (t) {
+      const us = (d.projectTaskUserData || []).filter(u => u.TaskKey === t.TaskKey);
+      const me = Number(window.System && System.user && System.user.userKey) || 0;
+      const open = u => +u.PercComp < 100 && !u.ActComplete;
+      const pick = us.find(u => me && Number(u.UserKey) === me && open(u)) || us.find(u => me && Number(u.UserKey) === me)
+        || us.find(u => u.UserKey && open(u)) || us.find(u => u.UserKey) || us[0];
+      if (pick) tuk = pick.TaskUserKey;
+    }
+    return { pk, tk: t ? t.TaskKey : 0, tuk };
   }
   async function mailTaskTick() {
     mailTaskCapture();
@@ -6395,7 +6429,9 @@
       toast('Opening task ' + what + '…');
       const r = await mailTaskResolve(num, id, name);
       if (!r.pk) toast('Could not find project ' + num + '. It may be closed, or not visible to you.');
+      else if (r.tuk) openApp('projects.production.assignment', Number(r.tuk));
       else {
+        // No assignment on the task (or the task is gone): the schedule, scrolled to the task when it exists.
         if (r.tk) { try { sessionStorage.setItem(SS_KEY, String(r.tk)); } catch (e) {} }
         else toast('Opened project ' + num + ', but task ' + what + ' is not in its schedule any more.');
         openApp('projects.schedule.edit2', r.pk);
