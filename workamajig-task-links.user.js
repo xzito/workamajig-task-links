@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.123.0';
+  const VERSION = '0.123.1';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -5791,8 +5791,13 @@
         const puts = [];
         const frac = now.getDate() / m1.getDate(), order = { Red: 0, Yellow: 1, Green: 2 };
         na.budget = progs.map(p => {
-          const st0 = naDay(p.ProjectStartDate), en = naDay(p.ProjectDueDate);
-          const months = st0 && en && en >= st0 ? (en.getFullYear() - st0.getFullYear()) * 12 + en.getMonth() - st0.getMonth() + 1 : 0;
+          // Contract months. Dates are often a day off a month edge ("Jul 2026 - Jun 2027" entered as Jun 30 -> Jun 30),
+          // which would count a 13th month: a start in the last days of a month belongs to the next month, and a due
+          // date in the first days of a month belongs to the month before.
+          const rs = naDay(p.ProjectStartDate), re = naDay(p.ProjectDueDate);
+          const st0 = rs ? new Date(rs.getFullYear(), rs.getMonth() + (rs.getDate() >= 28 ? 1 : 0), 1) : null;
+          const en = re ? (re.getDate() <= 3 ? new Date(re.getFullYear(), re.getMonth(), 0) : re) : null;
+          const months = st0 && en ? Math.max(rs && re && re >= rs ? 1 : 0, (en.getFullYear() - st0.getFullYear()) * 12 + en.getMonth() - st0.getMonth() + 1) : 0;
           const useH = +p.CurrentBudgetHours > 0, total = useH ? +p.CurrentBudgetHours : (+p.CurrentBudgetLaborGross || 0);
           const e = sums.get(String(p.ProjectKey)) || { ch: 0, cd: 0, bh: 0, bd: 0 }, used = useH ? e.ch : e.cd;
           const carry = mbCarry(p[tok]), flat = months ? total / months : 0, unit = useH ? 'h' : '$';
