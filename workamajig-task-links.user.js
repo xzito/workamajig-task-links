@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.121.2';
+  const VERSION = '0.122.0';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -5709,8 +5709,102 @@
     { key: 'review', label: 'Waiting on review or blocked', title: 'Assignments waiting on review or blocked', empty: 'Nothing is waiting on review or blocked' },
     { key: 'fix', label: 'Fix list', title: 'Open tasks that are not set up or kept current', empty: 'No open task has anything to fix' },
     { key: 'reply', label: 'Waiting for a reply', title: 'Conversations waiting for a reply', empty: 'No conversation is waiting for a reply' },
-    { key: 'timeline', label: 'Timeline', title: 'Projects past their due date or running late', empty: 'No project is past due or running late' }
+    { key: 'timeline', label: 'Timeline', title: 'Projects past their due date or running late', empty: 'No project is past due or running late' },
+    { key: 'budget', label: 'Monthly budget', title: 'Monthly programs: this month’s labor against the monthly budget', empty: 'No monthly program is over its budget or on pace to go over', gate: () => monthlyBudgetOn() }
   ];
+  const naTypes = () => NA_TYPES.filter(t => !t.gate || t.gate());
+
+  // ---------- Monthly budget: one annual project, watched month by month ----------
+  // A program sold as "X per month for 12 months" is easier to run as ONE project (conversations and history stay
+  // together), but then the budget is annual and a month can quietly run over. A project is marked as a monthly program
+  // with a project custom field (default name Project_MonthlyBudget, a dropdown: "Monthly - no carry over" /
+  // "Monthly - carry over"); this list then shows each program's LABOR this calendar month against budget / months.
+  //   budget + dates + the field:  Modules.Projects.Production.getProjects (the Projects list call; ~0.4 s, all projects).
+  //       A custom field is requested as column token CF_Project_<FieldName> and comes back under that key.
+  //   labor by date:  report ProjectTranList, ONE condition TransactionDate Between (US dates), all projects (~6.5 s).
+  // Months = calendar months from the project's start date to its due date. Hours are used when the project has budget
+  // hours, else labor dollars. Carry over adds what earlier months left unused (or takes away what they overspent).
+  // Read-only. Gated via monthlyBudgetOn() (sync rewrites it to ON('budget.monthly')); lives inside Needs attention.
+  function monthlyBudgetOn() { return true; }
+  const MB_FIELD_DEFAULT = 'Project_MonthlyBudget';
+  function mbFieldName() { return null; }
+  const MB_FILTER = { ClientKeys: '', ClientNames: '', OfficeKeys: '', OfficeNames: '', OfficeID: '', ProjectTypeKey: '', ProjectTypeName: '', ProjectStatusKey: '', ProjectStatusName: '',
+    ProjectBillingStatusKey: '-1', ProjectBillingStatusName: 'All', GLCompanyKey: -1, GLCompanyID: 'All', GLCompanyName: 'All', OpenAssignments: 0, OnlyProjectsOnTeam: 0, IAmAM: 0, IAmPM: 0, IAmBM: 0,
+    OnlyYourOpenAssignments: 0, IncludePlanningProjects: 0, GroupBy: 'CustomerFullName', GroupByLabel: 'Client', SortByLabel: 'Project Number', SortBy: 'ProjectNumber', BudgetWarning: 70, GroupByDir: 'ASC', SortByDir: 'ASC' };
+  let mbTranDef = null;
+  async function mbLabor(from, to) {
+    const RM = 'WJ.Reports.Framework.Platinum.ReportingManager';
+    if (!mbTranDef) {
+      const v = await call(RM, 'getViews', { reportID: 'ProjectTranList' });
+      const views = (v.views || []).filter(x => x && x.reportKey);
+      if (!views.length) throw new Error('no Transactions view is available');
+      const d = await call(RM, 'loadReport', { reportKey: (views.find(x => +x.reportType === 1) || views[0]).reportKey });
+      if (!d || !d.view) throw new Error('could not load the Transactions report');
+      mbTranDef = JSON.parse(JSON.stringify(d));
+    }
+    const us = d => (d.getMonth() + 1) + '/' + d.getDate() + '/' + d.getFullYear();
+    const def = JSON.parse(JSON.stringify(mbTranDef));
+    def.conditions = { nodeName: 'conditions', children: [{ calculated: '0', dataType: 'date', conditionName: 'Between', andOr: 'and', andOrLabel: 'AND', condition: '3', Key: '1', inputType: 'date',
+      parameter1: us(from), parameter2: us(to), dataTypeLabel: 'Date', prompt: '0', batch: '0', calcAfter: '0', nodeName: 'condition', promptText: 'TransactionDate Between', values: '2', name: 'TransactionDate' }] };
+    def.groups = { nodeName: 'groups', children: [] }; def.run = ''; def.rows = [];
+    const r = await call(RM, 'runListing', { report: def, restrictOptions: {}, dynamicOptions: {}, searchText: '', ExportType: 0, AutoPrint: false }, true);
+    if (r.errors && r.errors.length) throw new Error('Workamajig could not run the transactions report');
+    return (r.data && r.data.rows) || [];
+  }
+  const mbCarry = v => { v = String(v || '').toLowerCase(); return v.indexOf('carry') >= 0 && !/\bno carry|\bnot? carr|without carry/.test(v); };
+  async function mbLoad() {
+    if (na.budgetBusy) return;
+    na.budgetBusy = true; na.budgetErr = ''; naRender();
+    try {
+      const tok = 'CF_Project_' + (mbFieldName() || MB_FIELD_DEFAULT);
+      const g = await call('Modules.Projects.Production', 'getProjects', { Filter: MB_FILTER, columns: 'productionDashProjectFullName|Project,' + tok, isPlanningProject: false }, true);
+      if (g.errors && g.errors.length) throw new Error('Workamajig could not load the projects');
+      const progs = ((g.data && g.data.projects) || []).filter(p => /month/i.test(String(p[tok] || '')));
+      if (!progs.length) na.budget = [];
+      else {
+        const now = new Date(), m0 = new Date(now.getFullYear(), now.getMonth(), 1), m1 = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+        // Only carry-over programs need earlier months; never look back more than two years.
+        let from = m0; const floor = new Date(m0.getFullYear() - 2, m0.getMonth(), 1);
+        progs.forEach(p => { if (!mbCarry(p[tok])) return; const st = naDay(p.ProjectStartDate); if (st && st < from) from = new Date(st.getFullYear(), st.getMonth(), 1); });
+        if (from < floor) from = floor;
+        const want = new Set(progs.map(p => String(p.ProjectKey))), sums = new Map();
+        (await mbLabor(from, m1)).forEach(x => {
+          if (String(x.Type || '').toUpperCase() !== 'LABOR' || !want.has(String(x.ProjectKey))) return;
+          const d = naDay(x.TransactionDate); if (!d) return;
+          let e = sums.get(String(x.ProjectKey)); if (!e) sums.set(String(x.ProjectKey), e = { ch: 0, cd: 0, bh: 0, bd: 0 });
+          if (d >= m0) { e.ch += +x.Quantity || 0; e.cd += +x.Billable_Amount || 0; } else { e.bh += +x.Quantity || 0; e.bd += +x.Billable_Amount || 0; }
+        });
+        const frac = now.getDate() / m1.getDate(), order = { Red: 0, Yellow: 1, Green: 2 };
+        na.budget = progs.map(p => {
+          const st0 = naDay(p.ProjectStartDate), en = naDay(p.ProjectDueDate);
+          const months = st0 && en && en >= st0 ? (en.getFullYear() - st0.getFullYear()) * 12 + en.getMonth() - st0.getMonth() + 1 : 0;
+          const useH = +p.CurrentBudgetHours > 0, total = useH ? +p.CurrentBudgetHours : (+p.CurrentBudgetLaborGross || 0);
+          const e = sums.get(String(p.ProjectKey)) || { ch: 0, cd: 0, bh: 0, bd: 0 }, used = useH ? e.ch : e.cd;
+          const carry = mbCarry(p[tok]), base = months ? total / months : 0;
+          let allow = base, carried = 0;
+          if (carry && months && st0) {
+            const elapsed = Math.max(0, (m0.getFullYear() - st0.getFullYear()) * 12 + m0.getMonth() - st0.getMonth());
+            carried = elapsed * base - (useH ? e.bh : e.bd); allow = Math.max(0, base + carried);
+          }
+          const inRange = !!(st0 && en && m1 >= new Date(st0.getFullYear(), st0.getMonth(), 1) && m0 <= en);
+          let st, why;
+          if (!total) { st = 'Yellow'; why = 'No labor budget on the project'; }
+          else if (!months) { st = 'Yellow'; why = 'Needs a start date and a due date'; }
+          else if (!inRange) { allow = 0; st = used > 0 ? 'Red' : 'Green'; why = 'This month is outside the project dates'; }
+          else if (used > allow + 1e-6) { st = 'Red'; why = 'Over this month’s budget'; }
+          else if (allow > 0 && used / allow >= 0.5 && used / allow > frac + 0.15) { st = 'Yellow'; why = 'On pace to go over'; }
+          else { st = 'Green'; why = 'Within budget'; }
+          const num = String(p.ProjectNumber || '').trim();
+          return { pk: p.ProjectKey, num, proj: String(p.ProjectFullName || '').replace(num, '').replace(/^[\s-]+/, '').trim(), pm: String(p.ProjectManagerName || '').trim(), id: '', name: '',
+            st, why, used, allow, base, carried, carry, months, total, unit: useH ? 'h' : '$', frac,
+            all: useH ? (+p.ActualHours || 0) : (+p.TotalLaborGross || 0) };
+        }).sort((a, b) => (order[a.st] - order[b.st]) || ((b.allow ? b.used / b.allow : 0) - (a.allow ? a.used / a.allow : 0)) || a.num.localeCompare(b.num));
+      }
+      na.budgetAt = Date.now();
+    } catch (e) { na.budgetErr = (e && e.message) || String(e); }
+    na.budgetBusy = false; naRender();
+  }
+
   // Tasks the Fix list skips: project admin / accounting placeholders that never need a description, hours or an assignee.
   // The list is a company setting in the portal (Features > Needs attention on Today > "Admin task names to skip"); the
   // extension build rewrites naAdminNames() to read it. Comma-separated names: a task is skipped when its name STARTS with
@@ -5911,6 +6005,7 @@
     } catch (e) { na.err = (e && e.message) || String(e); }
     na.loading = false; naRender();
     if (!na.err && (force || !na.convs || Date.now() - na.convAt > NA_CONV_TTL)) naLoadConvs();
+    if (!na.err && monthlyBudgetOn() && (force || !na.budget || Date.now() - (na.budgetAt || 0) > NA_CONV_TTL)) mbLoad();
     if (!na.err) { if (force) na.hrs.clear(); naLoadHours(); }
   }
   // Conversations waiting for a reply, by the team's rule: started in the last NA_CONV_DAYS days, no replies yet, and the
@@ -5947,21 +6042,22 @@
   // Which PM's projects to show: the saved choice, else you when you manage any of these projects, else everyone.
   function naScope() {
     const lists = { review: na.rows || [], fix: (na.fix || []).filter(r => (na.admin || !naSkipRow(r)) && (!na.flag || r.flags.indexOf(na.flag) >= 0)), reply: (na.convs || []).filter(naConvLive),
-      timeline: (na.projects || []).filter(r => na.ontime || r.st === 'Red' || r.st === 'Yellow') };
+      timeline: (na.projects || []).filter(r => na.ontime || r.st === 'Red' || r.st === 'Yellow'),
+      budget: (na.budget || []).filter(r => na.allprog || r.st === 'Red' || r.st === 'Yellow') };
     const me0 = naMe();
     const canPick = naIsAdminUser() || (na.projects || []).some(p => p.pm === me0);
     if (!canPick && na.rows) { lists.review = lists.review.filter(r => naInvolved(r, me0)); lists.fix = lists.fix.filter(r => naInvolved(r, me0));
-      lists.reply = lists.reply.filter(r => naInvolved(r, me0)); lists.timeline = []; }
+      lists.reply = lists.reply.filter(r => naInvolved(r, me0)); lists.timeline = []; lists.budget = []; }
     const pms = new Map();
     // Counts are problems only: an on-time project shown by the "Show on-time projects" box is listed but not counted.
     const prob = r => !r.st || r.st === 'Red' || r.st === 'Yellow';
     Object.values(lists).forEach(l => l.forEach(r => pms.set(r.pm, (pms.get(r.pm) || 0) + (prob(r) ? 1 : 0))));
     if (na.pm === null && na.rows) {   // only once the data is in, or "you" is never found
       let s = null; try { s = localStorage.getItem(NA_LS); } catch (e) {} na.pm = s !== null ? s : (pms.has(naMe()) ? naMe() : ''); }
-    if (na.type === null) { let s = null; try { s = localStorage.getItem(NA_LS + '.type'); } catch (e) {} if (s === 'nodesc') { s = 'fix'; na.flag = 'nodesc'; } na.type = NA_TYPES.some(t => t.key === s) ? s : 'review'; }
+    if (na.type === null) { let s = null; try { s = localStorage.getItem(NA_LS + '.type'); } catch (e) {} if (s === 'nodesc') { s = 'fix'; na.flag = 'nodesc'; } na.type = naTypes().some(t => t.key === s) ? s : 'review'; }
     const pm = canPick && na.pm && pms.has(na.pm) ? na.pm : '';
     const by = {}, n = {}; let total = 0;
-    NA_TYPES.forEach(t => { by[t.key] = lists[t.key].filter(r => !pm || r.pm === pm); n[t.key] = by[t.key].filter(prob).length; total += n[t.key]; });
+    naTypes().forEach(t => { by[t.key] = lists[t.key].filter(r => !pm || r.pm === pm); n[t.key] = by[t.key].filter(prob).length; total += n[t.key]; });
     // Optional project filter on the list being shown (after the project manager and flag filters). Not remembered.
     const cur = by[na.type] || [], projs = new Map();
     cur.forEach(r => { const k = String(r.pk); const e = projs.get(k) || { num: r.num, proj: r.proj, n: 0 }; e.n++; projs.set(k, e); });
@@ -5973,6 +6069,7 @@
     const mine = !canPick ? (na.rows ? total : null) : me && ((na.projects || []).some(p => p.pm === me) || pms.has(me))
       ? (na.rows || []).filter(r => r.pm === me).length + (na.fix || []).filter(r => r.pm === me && !naSkipRow(r)).length
         + (na.convs || []).filter(r => r.pm === me && naConvLive(r)).length + (na.projects || []).filter(r => r.pm === me && (r.st === 'Red' || r.st === 'Yellow')).length
+        + (monthlyBudgetOn() ? (na.budget || []).filter(r => r.pm === me && (r.st === 'Red' || r.st === 'Yellow')).length : 0)
       : null;
     return { pms, pm, by, n, total, mine, canPick, projs, proj, rows: proj ? cur.filter(r => String(r.pk) === proj) : cur };
   }
@@ -6015,6 +6112,7 @@
       + '#uxa-na-pop textarea,#uxa-na-pop select,#uxa-na-pop input{display:block;width:100%;box-sizing:border-box;margin-top:3px;padding:6px 8px;border:1px solid #b9bcc4;border-radius:7px;background:#fff;color:#222;font:inherit;opacity:1;position:static;height:auto;-webkit-appearance:auto;appearance:auto}'
       + '#uxa-na-pop textarea{resize:vertical;min-height:90px}#uxa-na-pop .p-msg{color:#b3261e;font-size:12px;min-height:16px;margin:2px 0 6px}#uxa-na-pop .p-b{display:flex;gap:8px}'
       + '#uxa-na-pop button{padding:6px 14px;border-radius:8px;border:1px solid #b9bcc4;background:#fff;color:#222;font:inherit;cursor:pointer}#uxa-na-pop .p-save{background:#1f2430;border-color:#1f2430;color:#fff}#uxa-na-pop button:disabled{opacity:.6;cursor:default}'
+      + '#uxa-na .na-mb{position:relative;display:block;width:150px;height:8px;border-radius:4px;background:#e3e6ea;overflow:visible;margin:4px 0 3px}#uxa-na .na-mb i{position:absolute;left:0;top:0;bottom:0;border-radius:4px}#uxa-na .na-mb u{position:absolute;top:-3px;bottom:-3px;width:2px;background:#333;border-radius:1px;text-decoration:none}'
       + '#uxa-na .na-flag{display:inline-block;margin:0 5px 4px 0;padding:2px 8px;border-radius:10px;background:#eceef1;color:#333;font-size:12px;white-space:nowrap;cursor:help}#uxa-na .na-flag.red{background:#fdecea;color:#a3261e}#uxa-na .na-types select{font-size:12px;padding:5px 8px}#uxa-na .na-h{margin:0 0 8px}#uxa-na .na-pill{display:inline-block;padding:1px 9px;border-radius:10px;border:1px solid;font-weight:600;font-size:12px;white-space:nowrap}#uxa-na .na-pill.Red{color:#b3261e;border-color:#b3261e;background:#fdecea}#uxa-na .na-pill.Yellow{color:#8a5a00;border-color:#c79a2b;background:#fff6dd}#uxa-na .na-pill.Green{color:#1f6f2b;border-color:#3c8f48;background:#eaf6ec}#uxa-na .na-pill.None{color:#667;border-color:#c9ccd3;background:#f4f5f7}#uxa-na .na-none{color:#a3261e}'
       + '#uxa-na .na-msg{padding:28px 10px;color:#667}#uxa-na .na-err{color:#a3261e}';
     (document.head || document.documentElement).appendChild(s);
@@ -6034,7 +6132,7 @@
     const fmt = d => d ? d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '';
     const t0 = new Date(); t0.setHours(0, 0, 0, 0);
     const late = d => d ? Math.round((t0 - d) / 864e5) : 0;
-    const type = NA_TYPES.find(t => t.key === na.type) || NA_TYPES[0];
+    const type = naTypes().find(t => t.key === na.type) || NA_TYPES[0];
     const all = [...pms.values()].reduce((a, b) => a + b, 0);
     box.classList.toggle('na-list', na.mode === 'list');
     let h = '<div class="na-bar">' + (na.mode === 'list' ? '<button type="button" class="na-back">← Back</button>' : '') + '<span class="na-title">Needs attention</span>';
@@ -6043,14 +6141,15 @@
     h += `<button type="button" class="na-refresh">${na.loading ? 'Loading…' : 'Refresh'}</button>`;
     if (na.at) h += `<span class="na-sub">Updated ${new Date(na.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}.</span>`;
     h += '</div>';
-    const cnt = t => (t.key === 'reply' && !na.convs ? '…' : counts[t.key]);
+    const cnt = t => ((t.key === 'reply' && !na.convs) || (t.key === 'budget' && !na.budget) ? '…' : counts[t.key]);
     // What kind of problem to look at: one chip per type, each with its count for the chosen project manager.
-    if (na.rows) h += '<div class="na-types" role="tablist">' + NA_TYPES.map(t => `<button type="button" role="tab" class="na-type${t.key === type.key ? ' on' : ''}" data-type="${t.key}" aria-selected="${t.key === type.key}">${esc(t.label)}<span class="na-tn" data-n="${cnt(t)}">${cnt(t)}</span></button>`).join('')
+    if (na.rows) h += '<div class="na-types" role="tablist">' + naTypes().map(t => `<button type="button" role="tab" class="na-type${t.key === type.key ? ' on' : ''}" data-type="${t.key}" aria-selected="${t.key === type.key}">${esc(t.label)}<span class="na-tn" data-n="${cnt(t)}">${cnt(t)}</span></button>`).join('')
       + (type.key === 'fix' ? naFlagSelect(pm, proj) : '')
       + (projs.size > 1 || proj ? `<select class="na-projsel" aria-label="Project"><option value="">All projects (${projs.size})</option>`
         + [...projs.entries()].sort((a, b) => a[1].num.localeCompare(b[1].num)).map(([k, e]) => `<option value="${esc(k)}"${k === proj ? ' selected' : ''}>${esc(e.num)} ${esc(e.proj.length > 34 ? e.proj.slice(0, 33) + '…' : e.proj)} (${e.n})</option>`).join('') + '</select>' : '')
       + (type.key === 'fix' ? `<label class="na-admin" data-opt="admin" title="Tasks and projects your company skips here, such as project admin placeholders and the yearly Client Admin projects. Both lists are set in the MagicusPM portal, on the Features page."><input type="checkbox"${na.admin ? ' checked' : ''}> Include admin tasks and projects</label>` : '')
-      + (type.key === 'timeline' ? `<label class="na-admin" data-opt="ontime" title="Also list projects that are on time or have no due date"><input type="checkbox"${na.ontime ? ' checked' : ''}> Show on-time projects</label>` : '') + '</div>';
+      + (type.key === 'timeline' ? `<label class="na-admin" data-opt="ontime" title="Also list projects that are on time or have no due date"><input type="checkbox"${na.ontime ? ' checked' : ''}> Show on-time projects</label>` : '')
+      + (type.key === 'budget' ? `<label class="na-admin" data-opt="allprog" title="Also list monthly programs that are within this month’s budget"><input type="checkbox"${na.allprog ? ' checked' : ''}> Show programs within budget</label>` : '') + '</div>';
     const projCell = r => `<td><a class="na-num" data-go="proj" data-k="${esc(r.pk)}" href="${esc(urls.project(r.pk))}">${esc(r.num)}</a><div class="na-proj">${esc(r.proj)}</div></td>`;
     // Fix list: the status of the task's assignment. One pill when everyone is at the same status, otherwise one line
     // per person. An assignment with no status set says so.
@@ -6067,6 +6166,7 @@
     if (na.err) h += `<div class="na-msg na-err">${esc(na.err)}</div>`;
     else if (!na.rows) h += '<div class="na-msg">Loading…</div>';
     else if (type.key === 'reply' && !na.convs) h += na.convErr ? `<div class="na-msg na-err">${esc(na.convErr)}</div>` : '<div class="na-msg">Loading conversations… this one takes a few seconds.</div>';
+    else if (type.key === 'budget' && !na.budget) h += na.budgetErr ? `<div class="na-msg na-err">Could not load the monthly budgets: ${esc(na.budgetErr)}</div>` : '<div class="na-msg">Loading this month’s labor… this one takes a few seconds.</div>';
     else if (!rows.length) h += `<div class="na-msg">${esc(type.empty)}${pm ? ' on ' + esc(pm) + '’s projects' : ''}.</div>`;
     else if (type.key === 'review') h += `<div class="na-sub na-h">${esc(type.title)}. Earliest due first.</div>`
       + '<table><thead><tr><th>Project</th><th>Assignment</th><th>Assigned to</th><th>Project manager</th><th>Status</th><th>Plan complete</th><th class="na-r">% complete</th></tr></thead><tbody>'
@@ -6080,6 +6180,18 @@
         + `<td class="na-r${r.left != null && r.left < 0 ? ' na-late' : ''}">${r.left == null ? '' : r.left}</td>`
         + `<td class="na-r">${r.nOver ? `<a class="na-late" data-go="sched" data-k="${esc(r.pk)}" href="${esc(urls.schedule(r.pk))}" title="Open the project schedule">${r.nOver}</a>` : '0'}</td><td class="na-r">${r.nOpen}</td></tr>`).join('')
       + '</tbody></table>';
+    else if (type.key === 'budget') {
+      const mf = (r, v) => r.unit === 'h' ? (Math.round(v * 10) / 10).toLocaleString('en-US') + ' h' : '$' + Math.round(v).toLocaleString('en-US');
+      const bar = r => { const p = r.allow > 0 ? r.used / r.allow : (r.used > 0 ? 2 : 0), c = r.st === 'Red' ? '#d9342b' : r.st === 'Yellow' ? '#dd8800' : '#38a169';
+        return `<span class="na-mb"><i style="width:${Math.max(0, Math.min(100, p * 100))}%;background:${c}"></i><u style="left:${Math.round(r.frac * 100)}%"></u></span>`; };
+      h += `<div class="na-sub na-h">Labor logged in ${new Date().toLocaleDateString('en-US', { month: 'long' })} against each program’s monthly budget (budget ÷ months between the project’s start and due dates). The tick on the bar is today. Media and other expenses are not counted.${na.budgetBusy ? ' Refreshing…' : ''}</div>`
+        + '<table><thead><tr><th>Project</th><th>Project manager</th><th>Status</th><th>This month</th><th class="na-r">Month’s budget</th><th class="na-r">Whole project</th></tr></thead><tbody>'
+        + rows.map(r => `<tr>${projCell(r)}<td>${esc(r.pm)}</td><td><b class="na-pill ${r.st}">${r.st === 'Red' ? 'Over' : r.st === 'Yellow' ? 'Watch' : 'OK'}</b><div class="na-proj">${esc(r.why)}</div></td>`
+          + `<td>${bar(r)}<div class="na-proj">${esc(mf(r, r.used))} used${r.allow > 0 ? ' · ' + Math.round(r.used / r.allow * 100) + '%' : ''}</div></td>`
+          + `<td class="na-r">${r.months && r.total ? esc(mf(r, r.allow)) : '—'}<div class="na-proj">${r.months && r.total ? (r.carry ? esc(mf(r, r.base)) + (r.carried >= 0 ? ' + ' : ' − ') + esc(mf(r, Math.abs(r.carried))) + ' carried' : 'no carry over') : ''}</div></td>`
+          + `<td class="na-r">${r.total ? esc(mf(r, r.all)) + ' of ' + esc(mf(r, r.total)) : '—'}<div class="na-proj">${r.months ? r.months + ' month' + (r.months === 1 ? '' : 's') : ''}</div></td></tr>`).join('')
+        + '</tbody></table>';
+    }
     else if (type.key === 'reply') h += `<div class="na-sub na-h">Started in the last ${NA_CONV_DAYS} days with no reply yet, oldest first. Left out: subjects starting with ✅ (info only), and conversations on a finished task or project.${na.convLoading ? ' Refreshing…' : ''}</div>`
       + '<table><thead><tr><th>Project</th><th>Conversation</th><th>Started by</th><th>Project manager</th><th>Started</th><th class="na-r">Days waiting</th></tr></thead><tbody>'
       + rows.map(r => { const d = late(r.due); return `<tr>${projCell(r)}<td><a data-go="conv" data-k="${esc(r.rk)}" href="${esc(urls.thread(r.rk))}">${esc(r.name)}</a>${r.task ? `<div class="na-proj">${esc(r.task)}</div>` : ''}</td>`
