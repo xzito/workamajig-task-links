@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.120.1';
+  const VERSION = '0.120.2';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -4505,15 +4505,15 @@
       await new Promise(r => setTimeout(r, 120));
     }
   }
-  const XALL_ICON = c => '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' +
+  const XALL_ICON = c => '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' +
     (c ? 'M7 4l5 5 5-5M7 20l5-5 5 5' : 'M7 9l5-5 5 5M7 15l5 5 5-5') + '"/></svg>';
   function ensureExpandAllStyle() {
     if (document.getElementById('uxa-xall-style')) return;
     const s = document.createElement('style'); s.id = 'uxa-xall-style';
-    // Height (30px) and corner radius (10px) match Workamajig's own small header buttons (the "+" / "…" beside it), so it
-    // reads as one of them rather than a floating pill; the blue fill keeps it recognizable as ours.
-    s.textContent = '#uxa-xall{transition:filter .28s ease}#uxa-xall[data-dim]{filter:brightness(calc(1 - var(--uxa-pf,.22)))}#uxa-xall{position:fixed;z-index:40;box-sizing:border-box;height:30px;font:600 12px/1.2 -apple-system,Segoe UI,Roboto,sans-serif;color:#2b6cb0;background:#eef3fb;border:1px solid #cfe0f5;border-radius:10px;padding:0 12px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}'
-      + '#uxa-xall:hover{background:#e2ecfa;border-color:#b9d3f2}'
+    // Looks like Workamajig's own header text buttons ("submit", "reply"): same height, radius, grey border, and the
+    // same small lowercase Lexend label, so it reads as native rather than as a blue pill of ours.
+    s.textContent = '#uxa-xall{transition:filter .28s ease}#uxa-xall[data-dim]{filter:brightness(calc(1 - var(--uxa-pf,.22)))}#uxa-xall{position:fixed;z-index:40;box-sizing:border-box;height:32px;font:400 10px/1.2 LexendDeca,"Open Sans","Helvetica Neue",Helvetica,Arial,sans-serif;text-transform:lowercase;letter-spacing:normal;color:#2f2f2f;background:#fff;border:1px solid #b4b4b8;border-radius:10px;padding:0 9px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}'
+      + '#uxa-xall:hover{background:#f3f3f5;border-color:#8a8a8f}'
       + '#uxa-xall:disabled{opacity:.6;cursor:default}';
     (document.head || document.documentElement).appendChild(s);
   }
