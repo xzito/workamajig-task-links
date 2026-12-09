@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.120.2';
+  const VERSION = '0.121.0';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -4522,7 +4522,7 @@
   const XALL_AIDS = ['user.timeEntry.edit', 'projects.schedule.edit2', 'projects.production.dash', 'today.creative'];
   function expandAllTick() {
     const old = document.getElementById('uxa-xall');
-    if (!expandAllOn() || XALL_AIDS.indexOf(aid()) < 0 || (typeof board !== 'undefined' && board && board.on)) { if (old) old.remove(); return; }
+    if (!expandAllOn() || (typeof board !== 'undefined' && board && board.on)) { if (old) old.remove(); return; }
     // Require a VISIBLE group header. On Today the list grid stays in the DOM (hidden) behind the card/board layouts, so
     // a plain querySelector would wrongly show the toggle there; only the list layout actually has visible headers.
     const sh = [...document.querySelectorAll('grid-row.summaryHeader')].find(x => x.getBoundingClientRect().width > 0);
@@ -4532,8 +4532,12 @@
     // schedule, anchor into its own toolbar instead — the empty gap after "Project Dates", before the right-aligned
     // controls. `pos` = { top, rowH, left }: top/rowH give the row to vertically centre on, left is the x to start at.
     const page = sh.closest('page') || document;
+    // Which screen the grid is on comes from ITS page, not the URL: opening a side panel over it (Edit Timer, an
+    // assignment) changes the URL's aid, and the button used to vanish while the panel was open.
+    const pAid = (page.dataset && page.dataset.aid) || aid();
+    if (XALL_AIDS.indexOf(pAid) < 0) { if (old) old.remove(); return; }
     let pos = null;
-    if (aid() === 'projects.schedule.edit2') {
+    if (pAid === 'projects.schedule.edit2') {
       const search = [...page.querySelectorAll('input')].find(i => /search/i.test(i.placeholder || '') && i.getBoundingClientRect().width);
       let bar = search ? search.parentElement : null;
       for (let i = 0; i < 6 && bar && !/hide completed/i.test(bar.textContent || ''); i++) bar = bar.parentElement;
@@ -4549,6 +4553,10 @@
       if (anchor) { const r = anchor.getBoundingClientRect(); pos = { top: r.top, rowH: r.height, left: r.right + 10 }; }
     }
     if (!pos) { if (old) old.remove(); return; }
+    // The button floats above every layer, so hide it only where a panel on top would actually cover that spot.
+    const over = [...document.querySelectorAll('#pageContainer > page.open')].filter(p => p !== page && page.compareDocumentPosition && (page.compareDocumentPosition(p) & 4))
+      .some(p => { const r = p.getBoundingClientRect(); return r.width > 0 && pos.left + 110 > r.left && pos.left < r.right && pos.top + pos.rowH > r.top && pos.top < r.bottom; });
+    if (over) { if (old) old.style.display = 'none'; return; }
     ensureExpandAllStyle();
     let b = old;
     if (!b) {
@@ -6342,6 +6350,60 @@
     });
   }
 
+  // ---------- Task links from email: open the task a notification email is about ----------
+  // Workamajig's task emails link the project (through a click-tracking redirect, so the project key isn't readable)
+  // and print the task as plain text. The extension's Gmail script turns that task line into a link to
+  //   <Workamajig>/platinum/#uxa-task=<project number>~<task ID>~<task name>     (each part URL-encoded)
+  // and this is the Workamajig half: stash the request (it survives the sign-in page in the same tab), then, once the
+  // app is up, find the project by NUMBER with the Assignments report (one filtered call), find the task in its
+  // schedule by ID (then by name), and open the schedule on it with the existing pending-task spotlight.
+  // Read-only. Gated via mailTaskLinksOn() (sync rewrites it to ON('links.gmail')).
+  function mailTaskLinksOn() { return true; }
+  const MAIL_SS = 'uxa.mailTask';
+  let mailBusy = false;
+  function mailTaskCapture() {
+    const m = /^#uxa-task=(.+)$/.exec(location.hash || '');
+    if (!m) return;
+    try { sessionStorage.setItem(MAIL_SS, m[1]); } catch (e) {}
+    try { history.replaceState(history.state, '', location.pathname + location.search); } catch (e) {}
+  }
+  async function mailTaskResolve(num, id, name) {
+    const norm = v => String(v || '').replace(/\s+/g, ' ').trim().toLowerCase();
+    const rows = await naRun([{ calculated: '0', dataType: 'String', conditionName: 'Like', andOr: 'or', andOrLabel: 'OR', condition: '9', Key: '1', inputType: 'text',
+      parameter1: num, parameter2: '', dataTypeLabel: 'Text', prompt: '0', batch: '0', calcAfter: '0', nodeName: 'condition', promptText: 'Project Number Like', values: '1', name: 'Project Number' }]);
+    const row = rows.find(x => norm(x.ProjectNumber || x.Project_Number) === norm(num));
+    if (!row || !row.ProjectKey) return { pk: 0, tk: 0 };
+    const pk = Number(row.ProjectKey);
+    const d = await call('Modules.Projects.Schedule', 'getSchedule', { projectKey: pk, searchKeys: null, includeTransactions: false,
+      loadBucketDetail: false, application: SCHED_APP, performRecalc: false, fromNotification: false, origData: null });
+    const tasks = d.tasks || [];
+    const byId = id ? tasks.filter(t => norm(t.TaskID) === norm(id)) : [];
+    const t = (byId.length > 1 ? byId.find(x => norm(x.TaskName) === norm(name)) : null) || byId[0] || (name ? tasks.find(x => norm(x.TaskName) === norm(name)) : null);
+    return { pk, tk: t ? t.TaskKey : 0 };
+  }
+  async function mailTaskTick() {
+    mailTaskCapture();
+    if (mailBusy || !mailTaskLinksOn()) return;
+    let raw = null; try { raw = sessionStorage.getItem(MAIL_SS); } catch (e) {}
+    if (!raw || !(window.System && System.user && System.user.rt) || !document.querySelector('page.open')) return;
+    mailBusy = true;
+    try { sessionStorage.removeItem(MAIL_SS); } catch (e) {}
+    const [num, id, name] = raw.split('~').map(x => { try { return decodeURIComponent(x); } catch (e) { return ''; } });
+    const what = (id ? id + ' - ' : '') + (name || '');
+    try {
+      if (!num) throw new Error('the link has no project number');
+      toast('Opening task ' + what + '…');
+      const r = await mailTaskResolve(num, id, name);
+      if (!r.pk) toast('Could not find project ' + num + '. It may be closed, or not visible to you.');
+      else {
+        if (r.tk) { try { sessionStorage.setItem(SS_KEY, String(r.tk)); } catch (e) {} }
+        else toast('Opened project ' + num + ', but task ' + what + ' is not in its schedule any more.');
+        openApp('projects.schedule.edit2', r.pk);
+      }
+    } catch (e) { toast('Could not open the task from the email: ' + ((e && e.message) || e)); }
+    mailBusy = false;
+  }
+
   // ---------- Page headers: stop a long subtitle from cropping the title ----------
   // Workamajig gives every page header a fixed 90px row. When the subtitle under the title wraps to a second line, the
   // title (h1) is squeezed and its top gets cut off. Where we see a clipped title we let that header grow instead.
@@ -6573,6 +6635,7 @@
     panelFocusTick();
     headerFitTick();
     needsAttentionTick();
+    mailTaskTick();
   }
   function start() {
     if (window.__uxaT) return; // another instance is already handling this page; don't double-run
