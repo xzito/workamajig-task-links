@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.123.1';
+  const VERSION = '0.124.0';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -3074,7 +3074,7 @@
       .menu button { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 8px 14px; font: inherit; font-size: 13px; color: #333; cursor: pointer; }
       .menu button:hover { background: #f4f4f4; }
       .mbg { position: fixed; inset: 0; z-index: 20; background: rgba(20,20,20,.45); display: flex; align-items: flex-start; justify-content: center; padding: 6vh 16px; overflow-y: auto; }
-      .modal { width: min(1040px, 100%); background: #fff; border-radius: 12px; box-shadow: 0 20px 60px rgba(0,0,0,.3); border-top: 6px solid var(--c); display: flex; flex-direction: column; max-height: 88vh; }
+      .modal { width: min(1240px, 100%); background: #fff; border-radius: 12px; box-shadow: 0 20px 60px rgba(0,0,0,.3); border-top: 6px solid var(--c); display: flex; flex-direction: column; max-height: 88vh; }
       .mhead { position: relative; padding: 18px 56px 12px 22px; border-bottom: 1px solid #eee; }
       .mtop { display: flex; gap: 8px; font-size: 12px; color: #888; }
       .mtitle { margin: 4px 0 10px; font-size: 20px; font-weight: 600; color: #222; line-height: 1.3; }
@@ -3133,8 +3133,8 @@
       .mp { display: flex; gap: 8px; align-items: center; font-size: 13px; }
       .mp small { display: block; font-size: 11px; color: #999; }
       .mpeople { display: flex; flex-wrap: wrap; gap: 10px 22px; }
-      .mfoot { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 12px 22px; border-top: 1px solid #eee; background: #fafafa; border-radius: 0 0 12px 12px; }
-      .mbtn { font: inherit; font-size: 13px; padding: 8px 14px; border-radius: 8px; border: 1px solid #d0d0d0; background: #fff; color: #333; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; text-decoration: none; line-height: 1.2; }
+      .mfoot { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; padding: 12px 22px; border-top: 1px solid #eee; background: #fafafa; border-radius: 0 0 12px 12px; }
+      .mbtn { font: inherit; font-size: 13px; padding: 8px 12px; border-radius: 8px; border: 1px solid #d0d0d0; background: #fff; color: #333; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; text-decoration: none; line-height: 1.2; white-space: nowrap; }
       .mbtn .ic { width: 14px; height: 14px; flex: none; }
       .mbtn:hover { background: #f3f3f3; }
       .mbtn.primary { background: #7ab51d; border-color: #7ab51d; color: #fff; font-weight: 600; }
@@ -3619,13 +3619,13 @@
       </div>${todoHtml}</div>
       <div class="mfoot">
         ${tu ? `<a class="mbtn primary mopen" href="${urls.assignment(tu.TaskUserKey)}" target="_blank" rel="noopener" title="Opens the assignment in a new tab">Open full assignment<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M9 2.5h4.5V7M13.5 2.5L7.5 8.5M12 9.5v3a1 1 0 01-1 1H3.5a1 1 0 01-1-1V5a1 1 0 011-1h3"/></svg></a>` : ''}
-        ${canEdit ? `<button type="button" class="mbtn ${tu ? '' : 'primary'} massign">${tu ? 'Manage assignees' : 'Assign people'}</button>` : ''}
-        <button type="button" class="mbtn mlist">Show in list</button>
-        ${timeActionsOn() && timerEligible(t) ? '<button type="button" class="mbtn mtimer" title="Start a Workamajig timer on this task (shows in My Time)">Start timer</button>' : ''}
+        ${canEdit ? `<button type="button" class="mbtn ${tu ? '' : 'primary'} massign"><svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5.5" r="2.5"/><path d="M1.5 13.5c0-2.5 2-4 4.5-4s4.5 1.5 4.5 4M11 3.2a2.5 2.5 0 010 4.6M12.2 9.8c1.4.5 2.3 1.8 2.3 3.7"/></svg>${tu ? 'Manage assignees' : 'Assign people'}</button>` : ''}
+        <button type="button" class="mbtn mlist" title="Close this and find the task in the schedule list"><svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 4h8M5.5 8h8M5.5 12h8"/><circle cx="2.6" cy="4" r=".6"/><circle cx="2.6" cy="8" r=".6"/><circle cx="2.6" cy="12" r=".6"/></svg>Show in list</button>
+        ${timeActionsOn() && timerEligible(t) ? '<button type="button" class="mbtn mtimer" title="Start a Workamajig timer on this task (shows in My Time)"><svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M6.8 5.6v4.8L10.6 8z"/></svg>Start timer</button><button type="button" class="mbtn mtime" title="Open Workamajig\'s Time Entry panel with this project and task filled in"><svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7" cy="8" r="5.5"/><path d="M7 5v3l2 1.2M13 2.5v3M11.5 4h3"/></svg>Add time entry</button>' : ''}
         <span class="spacer"></span>
-        ${canEdit && taskDeleteOn() ? '<button type="button" class="mbtn mdelete" title="Delete this task from the schedule">Delete task</button>' : ''}
-        <button type="button" class="mbtn mcopyt" title="Copy a link that opens the schedule and spotlights this task"><svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V3.75A1.25 1.25 0 009.25 2.5h-5.5A1.25 1.25 0 002.5 3.75v5.5a1.25 1.25 0 001.25 1.25H5.5"/></svg>Copy task link</button>
-        ${tu ? `<button type="button" class="mbtn mcopya" title="Copy the link to this assignment page"><svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V3.75A1.25 1.25 0 009.25 2.5h-5.5A1.25 1.25 0 002.5 3.75v5.5a1.25 1.25 0 001.25 1.25H5.5"/></svg>Copy assignment link</button>` : ''}
+        ${canEdit && taskDeleteOn() ? '<button type="button" class="mbtn mdelete" title="Delete this task from the schedule"><svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.5h11M6 4.5V3a.5.5 0 01.5-.5h3A.5.5 0 0110 3v1.5M4 4.5l.6 8a1 1 0 001 1h4.8a1 1 0 001-1l.6-8M6.7 7v4M9.3 7v4"/></svg>Delete task</button>' : ''}
+        <button type="button" class="mbtn mcopyt" title="Copy a link that opens the schedule and spotlights this task"><svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V3.75A1.25 1.25 0 009.25 2.5h-5.5A1.25 1.25 0 002.5 3.75v5.5a1.25 1.25 0 001.25 1.25H5.5"/></svg>Task link</button>
+        ${tu ? `<button type="button" class="mbtn mcopya" title="Copy the link to this assignment page"><svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V3.75A1.25 1.25 0 009.25 2.5h-5.5A1.25 1.25 0 002.5 3.75v5.5a1.25 1.25 0 001.25 1.25H5.5"/></svg>Assignment link</button>` : ''}
       </div></div></div>`;
     if (old) old.outerHTML = html; else board.root.querySelector('.wrap').insertAdjacentHTML('beforeend', html);
     // Conversations: one host per task, kept across re-renders so drafts and expanded posts survive.
@@ -3778,6 +3778,7 @@
     const task = (board.data.tasks || []).find(x => x.TaskKey === ref.taskKey) || {};
     if (t.classList.contains('mlist')) { closeModal(); showInList(ref.taskKey); return; }
     if (t.classList.contains('mtimer')) { startTimerFor(board.projectKey, ref.taskKey, ref.tuk); return; }
+    if (t.classList.contains('mtime')) { const pk = board.projectKey; closeModal(); addTimeFor(pk, ref.taskKey, tu); return; }
     if (t.classList.contains('massign')) { closeModal(); openNativeAssign(ref.taskKey); return; }
     if (t.classList.contains('mcopyt')) { copy(urls.task(board.projectKey, ref.taskKey), 'task link'); return; }
     if (t.classList.contains('mcopya')) { copy(urls.assignment(ref.tuk), 'assignment link'); return; }
@@ -3899,6 +3900,17 @@
     catch (e) { toast('Could not start the timer: ' + (e && e.message || e)); }
   }
 
+  // "Add time entry": Workamajig's own Time Entry panel (user.editTime, the one behind + > Time Entry), opened with the
+  // project and task filled in. We save nothing ourselves; Workamajig validates and saves (service, project status…).
+  // The assignment is passed only when it is the signed-in user's own, since the entry is always theirs.
+  function addTimeFor(projectKey, taskKey, tu) {
+    let mine = 0;
+    try { if (tu && window.System && System.user && Number(tu.UserKey) === Number(System.user.userKey)) mine = Number(tu.TaskUserKey) || 0; } catch (e) {}
+    const io = { ProjectKey: Number(projectKey), TaskKey: Number(taskKey) };
+    if (mine) io.TaskUserKey = mine;
+    openApp('user.editTime', '', io);
+  }
+
   function openCardMenu(btnEl) {
     closeCardMenu();
     const card = btnEl.closest('.card');
@@ -3910,7 +3922,7 @@
     if (tuk) items.push(['Open assignment', () => openApp(ASSIGN_AID, tuk)]);
     if (tuk) items.push(['Open assignment in new tab', () => window.open(urls.assignment(tuk), '_blank', 'noopener')]);
     items.push(['Show in list', () => showInList(taskKey)]);
-    if (timeActionsOn() && timerEligible((board.data && board.data.tasks || []).find(x => x.TaskKey === taskKey))) items.push(['Start timer', () => startTimerFor(pk, taskKey, tuk)]);
+    if (timeActionsOn() && timerEligible((board.data && board.data.tasks || []).find(x => x.TaskKey === taskKey))) items.push(['Start timer', () => startTimerFor(pk, taskKey, tuk)], ['Add time entry', () => addTimeFor(pk, taskKey, tuk ? (board.data.projectTaskUserData || []).find(x => x.TaskUserKey === tuk) : null)]);
     items.push(['Copy task link', () => copy(urls.task(pk, taskKey), 'task link')]);
     if (tuk) items.push(['Copy assignment link', () => copy(urls.assignment(tuk), 'assignment link')]);
     items.forEach(([label, fn]) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.addEventListener('click', ev => { ev.preventDefault(); ev.stopPropagation(); closeCardMenu(); fn(); }); m.appendChild(b); });
