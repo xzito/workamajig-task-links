@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.124.0';
+  const VERSION = '0.125.0';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -5145,6 +5145,10 @@
       + '.uxa-rs-undo{position:absolute;left:50%;bottom:22px;transform:translateX(-50%);z-index:7;display:flex;align-items:center;gap:12px;max-width:80%;padding:10px 10px 10px 16px;border-radius:10px;background:#1f2d3d;color:#fff;font-size:13px;box-shadow:0 10px 30px rgba(20,30,50,.35)}'
       + '.uxa-rs-undo span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
       + '.uxa-rs-undo button{font:inherit;cursor:pointer;border:0;border-radius:6px;padding:6px 12px;background:#7ab51d;color:#fff;font-weight:700}.uxa-rs-undo button[data-act="undoX"]{background:none;color:#b8c2cf;padding:6px 8px;font-size:16px;line-height:1}.uxa-rs-undo button[disabled]{opacity:.6;cursor:default}'
+      + '@keyframes uxaRsSpin{to{transform:rotate(360deg)}}@keyframes uxaRsStripe{to{background-position:28px 0}}'
+      + '.uxa-rs-spin{flex:none;width:14px;height:14px;border-radius:50%;border:2px solid rgba(255,255,255,.35);border-top-color:#fff;animation:uxaRsSpin .7s linear infinite}'
+      + '.uxa-rs-bar.saving{cursor:progress;opacity:.75;z-index:2;background-image:repeating-linear-gradient(135deg,rgba(255,255,255,.28) 0 10px,transparent 10px 20px);background-size:28px 100%;animation:uxaRsStripe .7s linear infinite}'
+      + '@media (prefers-reduced-motion:reduce){.uxa-rs-bar.saving{animation:none}.uxa-rs-spin{animation-duration:2s}}'
       + '.uxa-rs-track.alloc{cursor:cell}.uxa-rs-bar.drag{cursor:grab}.uxa-rs-bar.dragging{cursor:grabbing;opacity:.85;z-index:2;box-shadow:0 6px 16px rgba(20,30,50,.3)}'
       + '.uxa-rs-dlgbg{position:absolute;inset:0;z-index:8;background:rgba(20,20,20,.4);display:flex;align-items:flex-start;justify-content:center;padding:9vh 16px}'
       + '.uxa-rs-dlg{width:520px;max-width:100%;background:#fff;border-radius:12px;box-shadow:0 20px 50px rgba(20,30,50,.3);padding:20px 22px}'
@@ -5165,7 +5169,7 @@
   }
   function rsDraw() {
     const root = document.getElementById('uxa-rs'); if (!root || !rs.open) return;
-    if (rs.drag) { rs.redraw = true; return; }   // don't pull a bar out from under the pointer; redraw when the drag ends
+    if (rs.drag || rs.saving) { rs.redraw = true; return; }   // don't pull a bar out from under the pointer (or its saving state); redraw afterwards
     // One or two weeks side by side (the second is the "glimpse into next week"). Each week is its own record per
     // person — Workamajig allocates hours per week — so capacity cells come week by week, while an assignment that
     // runs across both weeks is drawn as ONE bar.
@@ -5372,7 +5376,7 @@
   }
   function rsDragStart(e) {
     const bar = e.target.closest && e.target.closest('.uxa-rs-bar[data-drag]');
-    if (!bar || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || rs.drag) return;
+    if (!bar || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || rs.drag || rs.saving) return;
     const n = rs.vdays.length, colW = bar.parentElement.getBoundingClientRect().width / n;
     const first = Number(bar.dataset.first), last = Number(bar.dataset.last);
     const hEl = e.target.closest('.uxa-rs-h'), mode = hEl ? hEl.dataset.h : 'm';   // 'm' move, 'l' start, 'r' end
@@ -5401,7 +5405,7 @@
         const ns = mode === 'r' ? bar.dataset.s : (mode === 'l' ? rsYmd(rs.vdays[first + k]) : rsShiftYmd(bar.dataset.s, k));
         const ne = mode === 'l' ? bar.dataset.e : (mode === 'r' ? rsYmd(rs.vdays[last + k]) : rsShiftYmd(bar.dataset.e, k));
         rsDragSave(bar, ns, ne);
-      } else { bar.style.transform = ''; bar.style.width = ''; if (rs.redraw) { rs.redraw = false; rsDrawSoon(); } rsDraw(); }
+      } else { bar.style.transform = ''; bar.style.width = ''; if (rs.redraw) { rs.redraw = false; rsDrawSoon(); } }   // no redraw right here: replacing the bar between mouseup and click loses the click that opens the task
     };
     document.addEventListener('mousemove', move, true); document.addEventListener('mouseup', up, true);
   }
@@ -5409,14 +5413,25 @@
     const userKey = Number(bar.dataset.u), pk = bar.dataset.pk, tuk = bar.dataset.tuk;
     const name = ((bar.querySelector('b') || {}).textContent || 'Assignment').trim();
     const nice = y => rsDate(y).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-    rsUndoHide(); toast('Saving…');
-    try {
-      const before = await saveAssignmentDates(pk, tuk, startYmd, endYmd);
-      rsUndoShow({ pk, tuk, userKey, before }, '“' + name + '” is now ' + nice(startYmd) + (endYmd !== startYmd ? ' – ' + nice(endYmd) : ''));
-    } catch (e) { toast('Could not move it: ' + ((e && e.message) || e)); }
-    rs.redraw = false;
-    await rsReloadUser(userKey);
+    // The bar stays where it was dropped, striped, and a pill at the bottom says it is saving, until Workamajig has
+    // answered AND the lane has been reloaded; only then does the Undo bar replace the pill.
+    rsUndoHide(); rs.saving = true; bar.classList.add('saving'); rsBusyShow('Saving “' + name + '”…');
+    let done = null, err = null;
+    try { done = { pk, tuk, userKey, before: await saveAssignmentDates(pk, tuk, startYmd, endYmd) }; }
+    catch (e) { err = e; }
+    try { await rsReloadUser(userKey); } catch (e) {}
+    rs.saving = false; rs.redraw = false;
+    rsUndoHide();
     rsDraw();
+    if (done) rsUndoShow(done, '“' + name + '” is now ' + nice(startYmd) + (endYmd !== startYmd ? ' – ' + nice(endYmd) : ''));
+    else toast('Could not move it: ' + ((err && err.message) || err));
+  }
+  function rsBusyShow(text) {
+    const root = document.getElementById('uxa-rs'); if (!root) return;
+    const el = document.createElement('div'); el.className = 'uxa-rs-undo'; el.setAttribute('role', 'status'); el.style.paddingRight = '16px';
+    el.innerHTML = '<i class="uxa-rs-spin"></i><span></span>';
+    el.lastChild.textContent = text;
+    root.appendChild(el);
   }
   // After a drag: a bar at the bottom of the view with Undo, for 15 seconds (or until the next drag / closing the view).
   function rsUndoHide() { clearTimeout(rs.undoTimer); rs.undo = null; const el = document.querySelector('#uxa-rs .uxa-rs-undo'); if (el) el.remove(); }
@@ -5432,11 +5447,12 @@
   async function rsUndoRun() {
     const u = rs.undo; if (!u || u.busy) return;
     u.busy = true; clearTimeout(rs.undoTimer);
-    const el = document.querySelector('#uxa-rs .uxa-rs-undo'); if (el) { el.firstChild.textContent = 'Undoing…'; el.querySelectorAll('button').forEach(b => { b.disabled = true; }); }
-    try { await restoreAssignmentDates(u.pk, u.tuk, u.before); rsUndoHide(); toast('Move undone'); }
-    catch (e) { rsUndoHide(); toast('Could not undo: ' + ((e && e.message) || e)); }
-    await rsReloadUser(u.userKey);
-    rsDraw();
+    const el = document.querySelector('#uxa-rs .uxa-rs-undo'); if (el) { el.firstChild.textContent = 'Undoing…'; el.insertAdjacentHTML('afterbegin', '<i class="uxa-rs-spin"></i>'); el.querySelectorAll('button').forEach(b => { b.hidden = true; }); el.style.paddingRight = '16px'; }
+    let err = null;
+    try { await restoreAssignmentDates(u.pk, u.tuk, u.before); } catch (e) { err = e; }
+    try { await rsReloadUser(u.userKey); } catch (e) {}
+    rsUndoHide(); rsDraw();   // the pill stays until the lane shows the result
+    toast(err ? 'Could not undo: ' + ((err && err.message) || err) : 'Move undone');
   }
   function rsSetWeek(d) { rs.week = rsMonday(d); rs.gen++; rsQueue(); rsDraw(); }
   function rsKey(e) { if (e.key === 'Escape' && rs.open) { e.stopPropagation(); if (rs.alloc) { if (!rs.alloc.busy) rsAllocClose(); } else if (rs.fmenu) { rs.fmenu = null; rsDrawPop(); } else rsClose(); } }
