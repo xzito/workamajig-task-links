@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.125.0';
+  const VERSION = '0.126.0';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -6208,6 +6208,7 @@
   function naRender() {
     const btn = document.querySelector('.uxa-na-tab');
     const { pms, pm, n: counts, mine, canPick, rows, projs, proj } = naScope();
+    naTopPaint(na.rows ? mine : undefined, canPick);
     if (btn) { const n = btn.querySelector('.uxa-na-n'); const v = na.rows ? (mine == null ? '' : String(mine)) : '…'; if (n.textContent !== v) { n.textContent = v; n.dataset.n = v; n.title = v && v !== '…' ? (canPick ? 'On the projects you manage' : 'On your own assignments and conversations') : ''; } }
     const box = document.getElementById('uxa-na');
     if (!box || !na.open) return;
@@ -6385,9 +6386,78 @@
       });
       na.open = pg.hasAttribute('data-uxa-na');
     }
+    try { if (localStorage.getItem(NA_TOP_LS + '.aid') !== pg.dataset.aid) localStorage.setItem(NA_TOP_LS + '.aid', pg.dataset.aid); } catch (e) {}   // the Today page this person uses, for the top-bar button
+    // Asked for from the top bar: show the list as soon as this Today page is ready. (Kept for a moment, because the old
+    // Today page can still be in the DOM while Workamajig swaps in the new one.)
+    if (na.want) { const age = Date.now() - na.want; if (age > 15000) na.want = 0; else if (!pg.hasAttribute('data-uxa-na')) naSetOpen(pg, true); else if (age > 2500) na.want = 0; }
     if (!na.rows && !na.loading && !na.err) naLoad();                       // first visit: fetch for the badge count
     else if (na.rows && !na.loading && Date.now() - na.at > NA_TTL && !document.hidden) naLoad();
     else naRender();
+  }
+
+  // ---------- Needs attention: quick access from Workamajig's top bar ----------
+  // A button left of the notifications bell, on every page, with the same number as the Today tab (your own). Clicking
+  // it goes to Today and shows the list. Off Today the number comes from the last count this browser worked out (kept
+  // in localStorage, shared between tabs); it is only reloaded when that is older than NA_TOP_TTL, because the full load
+  // is heavy (two reports plus every conversation). Only the new header (header.desktop2) is supported.
+  const NA_TOP_LS = 'uxa.naTop', NA_TOP_TTL = 15 * 60 * 1000;
+  function naTopCache() { try { const c = JSON.parse(localStorage.getItem(NA_TOP_LS) || 'null'); return c && c.u === naMe() ? c : null; } catch (e) { return null; } }
+  // mine: undefined = not loaded in this tab (use the kept count), null = nothing to count for this person.
+  function naTopPaint(mine, canPick) {
+    const b = document.querySelector('.uxa-na-top'); if (!b) return;
+    let v = '';
+    if (mine === undefined) { const c = naTopCache(); if (c && c.n != null) { v = String(c.n); canPick = c.p; } }
+    else {
+      v = mine == null ? '' : String(mine);
+      const c = naTopCache();
+      if (!na.loading && (!c || c.n !== mine || c.at !== na.at)) { try { localStorage.setItem(NA_TOP_LS, JSON.stringify({ u: naMe(), n: mine, p: !!canPick, at: na.at })); } catch (e) {} }
+    }
+    const n = b.querySelector('.uxa-na-tn'), show = v === '0' ? '' : v;
+    if (n.textContent !== show) n.textContent = show;
+    const tip = 'Needs attention' + (v ? ': ' + v + (canPick ? ' on the projects you manage' : ' on your own assignments and conversations') : '');
+    if (b.title !== tip) { b.title = tip; b.setAttribute('aria-label', tip); }
+  }
+  function naTodayAid() {
+    const pages = document.querySelectorAll('page.open[data-aid^="today."]');
+    if (pages.length) return pages[pages.length - 1].dataset.aid;
+    let s = null; try { s = localStorage.getItem(NA_TOP_LS + '.aid'); } catch (e) {}
+    if (s && /^today\.[\w.]+$/.test(s)) return s;
+    const d = String((window.System && System.user && System.user.defaultActionID) || '');
+    return /^today\.[\w.]+$/.test(d) ? d : 'today.creative';
+  }
+  function naTopGo() {
+    // Today already in front: just show the list. Otherwise go to Today the way the main menu does ('base' replaces the
+    // open pages; Workamajig stacks a second copy of a page otherwise) and let needsAttentionTick open the list.
+    const open = document.querySelectorAll('page.open'), top = open[open.length - 1];
+    if (top && top === document.querySelector('page.open[data-aid^="today."]') && top.querySelector('.uxa-na-tab')) { if (!na.open || !top.hasAttribute('data-uxa-na')) naSetOpen(top, true); return; }
+    na.want = Date.now();
+    const a = naTodayAid();
+    try { if (window.Views && typeof Views.openPage === 'function' && typeof window.Action === 'function') { Views.openPage(new Action(a), 'base'); return; } } catch (e) {}
+    location.href = location.pathname + '?aid=' + encodeURIComponent(a);
+  }
+  function naTopTick() {
+    const bell = document.querySelector('header.desktop2 button.notification');
+    let b = document.querySelector('.uxa-na-top');
+    if (!bell || !needsAttentionOn()) { if (b) b.remove(); return; }
+    if (!document.getElementById('uxa-na-top-style')) {
+      const st = document.createElement('style'); st.id = 'uxa-na-top-style';
+      st.textContent = '.uxa-na-top{position:relative}.uxa-na-top svg{width:18px;height:18px;display:block}'
+        + '.uxa-na-top .uxa-na-tn{position:absolute;top:-6px;right:-6px;box-sizing:border-box;min-width:16px;height:16px;padding:0 5px;border-radius:999px;background:#d9342b;color:#fff;font:700 10px/16px -apple-system,Segoe UI,Roboto,sans-serif;text-align:center;pointer-events:none}.uxa-na-top .uxa-na-tn:empty{display:none}';
+      (document.head || document.documentElement).appendChild(st);
+    }
+    if (!b || b.nextElementSibling !== bell) {
+      if (b) b.remove();
+      b = document.createElement('button'); b.type = 'button'; b.className = 'dt2-btn dt2-icon hideGuest hideClientVendor uxa-na-top';
+      b.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4"/><path d="M5 4.5c2.2-1.3 4.3-1.3 6.5 0s4.3 1.3 6.5 0v9c-2.2 1.3-4.3 1.3-6.5 0s-4.3-1.3-6.5 0"/></svg><span class="uxa-na-tn"></span>';
+      b.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); naTopGo(); });
+      bell.before(b);
+    }
+    // Keep the number fresh without loading on every page: only when no tab has counted in the last NA_TOP_TTL.
+    if (!na.loading && !na.err && !document.hidden) {
+      const c = naTopCache(), stale = !c || Date.now() - c.at > NA_TOP_TTL;
+      if (stale && (!na.rows || Date.now() - na.at > NA_TOP_TTL)) { naLoad(); return; }
+    }
+    if (!na.rows) naTopPaint(undefined);
   }
 
   // ---------- Needs attention: fix a label right in the list ----------
@@ -6865,6 +6935,7 @@
     panelFocusTick();
     headerFitTick();
     needsAttentionTick();
+    naTopTick();
     mailTaskTick();
     monthlyChipTick();
   }
