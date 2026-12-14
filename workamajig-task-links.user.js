@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.126.0';
+  const VERSION = '0.127.0';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -5152,6 +5152,7 @@
       + '.uxa-rs-track.alloc{cursor:cell}.uxa-rs-bar.drag{cursor:grab}.uxa-rs-bar.dragging{cursor:grabbing;opacity:.85;z-index:2;box-shadow:0 6px 16px rgba(20,30,50,.3)}'
       + '.uxa-rs-dlgbg{position:absolute;inset:0;z-index:8;background:rgba(20,20,20,.4);display:flex;align-items:flex-start;justify-content:center;padding:9vh 16px}'
       + '.uxa-rs-dlg{width:520px;max-width:100%;background:#fff;border-radius:12px;box-shadow:0 20px 50px rgba(20,30,50,.3);padding:20px 22px}'
+      + '.uxa-rs-pre{display:flex;gap:6px;margin:-4px 0 12px}#uxa-rs .uxa-rs-pre button{flex:1 1 0;font:600 12px/1 inherit;font-family:inherit;color:#2b3a4d;background:#f2f4f7;border:1px solid #dfe3e9;border-radius:6px;padding:7px 4px;cursor:pointer}#uxa-rs .uxa-rs-pre button:hover{background:#e3f1fb;border-color:#9cc9ea;color:#0b5f96}'
       + '.uxa-rs-dlg h3{margin:0 0 14px;font-size:17px;font-weight:700;color:#1f2d3d}'
       + '.uxa-rs-dlg label{display:block;font-size:12px;color:#667;margin:0 0 12px}'
       + '#uxa-rs .uxa-rs-dlg input,#uxa-rs .uxa-rs-dlg select{display:block;width:100%;height:auto;margin:4px 0 0;font:inherit;font-size:13px;color:#243;padding:7px 9px;border:1px solid #cfd6df;border-radius:7px;background:#fff;appearance:auto;-webkit-appearance:auto;opacity:1;position:static}'
@@ -5272,6 +5273,14 @@
     return [...by.entries()].sort((x, y) => x[0].localeCompare(y[0])).map(([client, items]) => ({ client, items }));
   }
   function rsAllocClose() { rs.alloc = null; const d = document.querySelector('#uxa-rs .uxa-rs-dlgbg'); if (d) d.remove(); }
+  // Quick ranges for the allocate form (same switch as the calendar presets): they fill Start and End together.
+  function rsAllocPresets() {
+    const t = new Date(); t.setHours(0, 0, 0, 0);
+    const dow = t.getDay(), mon = dpAdd(t, dow === 0 ? 1 : dow === 6 ? 2 : 1 - dow), tom = dpAdd(t, dow === 5 ? 3 : dow === 6 ? 2 : 1);
+    const f = d => d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+    const one = (l, d) => ({ l, s: dpYmd(d), e: dpYmd(d), tip: f(d) }), wk = (l, m) => ({ l, s: dpYmd(m), e: dpYmd(dpAdd(m, 4)), tip: f(m) + ' – ' + f(dpAdd(m, 4)) });
+    return [one('Today', t), one('Tomorrow', tom), wk('This week', mon), wk('Next week', dpAdd(mon, 7))];
+  }
   function rsAllocOpen(u, startYmd, endYmd) {
     const root = document.getElementById('uxa-rs'); if (!root || !rsCanAlloc()) return;
     rsAllocClose();
@@ -5279,6 +5288,7 @@
     const d = document.createElement('div'); d.className = 'uxa-rs-dlgbg';
     d.innerHTML = `<div class="uxa-rs-dlg" role="dialog" aria-modal="true"><h3>Allocate ${esc(u.UserName)}</h3>`
       + `<div class="uxa-rs-frow"><label>Start<input type="date" data-al="start" value="${startYmd}"></label><label>End<input type="date" data-al="end" value="${endYmd || startYmd}"></label></div>`
+      + (datePresetsOn() ? '<div class="uxa-rs-pre" role="group" aria-label="Quick dates">' + rsAllocPresets().map(x => `<button type="button" data-act="allocPre" data-s="${x.s}" data-e="${x.e}" title="${esc(x.tip)}">${esc(x.l)}</button>`).join('') + '</div>' : '')
       + '<div class="uxa-rs-frow"><label>Hours<select data-al="mode"><option value="day">Hours per day</option><option value="total">Total hours</option></select></label>'
       + '<label>&nbsp;<input type="number" data-al="hours" min="0" step="0.25" value="1" aria-label="Hours"></label></div>'
       + '<div class="uxa-rs-dsum"></div>'
@@ -5500,6 +5510,7 @@
       else if (act === 'undoX') rsUndoHide();
       else if (act === 'allocSave') rsAllocSave();
       else if (act === 'allocCancel') rsAllocClose();
+      else if (act === 'allocPre') { const dg = el.closest('.uxa-rs-dlg'); dg.querySelector('[data-al="start"]').value = el.dataset.s; dg.querySelector('[data-al="end"]').value = el.dataset.e; rsAllocSum(); }
       else if (act === 'fopen') { rs.fmenu = rs.fmenu ? null : 'root'; rsDrawPop(); }
       else if (act === 'fcat') { rs.fmenu = el.dataset.cat; rsDrawPop(); }
       else if (act === 'fback') { rs.fmenu = 'root'; rsDrawPop(); }
@@ -6395,6 +6406,88 @@
     else naRender();
   }
 
+  // ---------- Date presets: quick dates in Workamajig's calendar pop-up ----------
+  // Workamajig has ONE calendar pop-up for every date field (dialog#datepicker, anchored to input.anchor). We add a row
+  // of chips under the month grid: Today, Tomorrow, Fri, Next Mon, Next Fri, +1 week. A chip does exactly what a person
+  // would: pages the calendar to the right month with its own arrows and clicks the day cell (td.dp.day[data-key]), so
+  // Workamajig's own change handling, scheduling rules and save run. Nothing is written by us. Proven live Dec 14 2026:
+  // td.click() sets the field and closes the pop-up; the arrows re-render synchronously.
+  // The labels are explicit days rather than "This week / Next week" because one field holds one date.
+  // Gated via datePresetsOn() (sync rewrites it to ON('dates.presets')).
+  function datePresetsOn() { return true; }
+  const dpYmd = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  const dpAdd = (d, n) => { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); x.setDate(x.getDate() + n); return x; };
+  // The chips, from today (t) and the field's current date (cur, may be null). Tomorrow = next working day; Fri = this
+  // week's Friday (the coming one on a weekend); "next" = the calendar week after this one.
+  function datePresetList(t, cur) {
+    const dow = t.getDay(), mon = dpAdd(t, dow === 0 ? 1 : dow === 6 ? 2 : 1 - dow);   // Monday of this week (of the coming week on a weekend)
+    const base = cur || t;
+    return [
+      { l: 'Today', d: t },
+      { l: 'Tomorrow', d: dpAdd(t, dow === 5 ? 3 : dow === 6 ? 2 : 1) },
+      { l: 'Fri', d: dpAdd(mon, 4), tip: 'Friday this week' },
+      { l: 'Next Mon', d: dpAdd(mon, 7) },
+      { l: 'Next Fri', d: dpAdd(mon, 11) },
+      { l: '+1 week', d: dpAdd(base, 7), tip: cur ? 'One week after the date in the field' : 'One week from today' },
+    ];
+  }
+  function datePresetPick(dlg, ymd) {
+    const first = () => { const c = dlg.querySelector('td.dp.day:not(.prev):not(.next)'); return c ? String(c.dataset.key || '').slice(0, 7) : ''; };
+    const want = ymd.slice(0, 7);
+    for (let i = 0; i < 36 && first() && first() !== want; i++) {
+      const b = dlg.querySelector('button[data-action="date:' + (first() < want ? 'next' : 'prev') + '"]'); if (!b) break;
+      b.click();
+    }
+    const cell = dlg.querySelector('td.dp.day:not(.prev):not(.next)[data-key="' + ymd + '"]') || dlg.querySelector('td.dp.day[data-key="' + ymd + '"]');
+    if (cell) cell.click(); else toast('Could not find that day in the calendar');
+  }
+  let dpHooked = false;
+  function datePresetTick() {
+    // The calendar opens on a click: don't wait for the next 500 ms tick. (Hooked here, not in start(), which the
+    // extension build replaces verbatim.)
+    if (!dpHooked) { dpHooked = true; document.addEventListener('click', () => setTimeout(datePresetTick, 30), true); }
+    const dlg = document.getElementById('datepicker');
+    const on = dlg && dlg.open && datePresetsOn() && dlg.classList.contains('days') && dlg.querySelector('td.dp.day[data-key]');
+    let row = dlg && dlg.querySelector('.uxa-dp-pre');
+    if (!on) { if (row) row.remove(); return; }
+    const content = dlg.querySelector('.dialog-content'); if (!content) return;
+    const anchor = document.querySelector('input.anchor');
+    const key = (anchor ? (anchor.name || '') + '|' + ((anchor.ctx && anchor.ctx.datetime) || anchor.value || '') : '') + '|' + dpYmd(new Date());
+    if (row && row.dataset.k === key && row.parentElement === content) return;
+    if (row) row.remove();
+    if (!document.getElementById('uxa-dp-style')) {
+      const st = document.createElement('style'); st.id = 'uxa-dp-style';
+      // (all:unset first: Workamajig's own button rules give them a min-width and left-aligned text)
+      st.textContent = '#datepicker .uxa-dp-pre{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;margin:4px 2px 2px;padding-top:6px;border-top:1px solid #e6e9ee}'
+        + '#datepicker .uxa-dp-pre button{all:unset;box-sizing:border-box;display:block;text-align:center;font:600 11px/1 -apple-system,Segoe UI,Roboto,sans-serif;color:#2b3a4d;background:#f2f4f7;border:1px solid #dfe3e9;border-radius:6px;padding:6px 2px;cursor:pointer;white-space:nowrap;overflow:hidden}'
+        + '#datepicker .uxa-dp-pre button:hover{background:#e3f1fb;border-color:#9cc9ea;color:#0b5f96}#datepicker .uxa-dp-pre button.cur{background:#1b93d1;border-color:#1b93d1;color:#fff}';
+      (document.head || document.documentElement).appendChild(st);
+    }
+    let cur = null;
+    try { const m = /^(\d{4})-(\d\d)-(\d\d)/.exec(String((anchor && anchor.ctx && anchor.ctx.datetime) || '')); if (m) cur = new Date(+m[1], +m[2] - 1, +m[3]); } catch (e) {}
+    const t = new Date(); t.setHours(0, 0, 0, 0);
+    const fmt = d => d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: d.getFullYear() !== t.getFullYear() ? 'numeric' : undefined });
+    row = document.createElement('div'); row.className = 'uxa-dp-pre'; row.dataset.k = key;
+    row.innerHTML = datePresetList(t, cur).map(x => `<button type="button" tabindex="-1" data-d="${dpYmd(x.d)}" class="${cur && dpYmd(cur) === dpYmd(x.d) ? 'cur' : ''}" title="${esc((x.tip ? x.tip + ': ' : '') + fmt(x.d))}">${esc(x.l)}</button>`).join('');
+    // mousedown must not blur the field (Workamajig closes the pop-up when its field loses focus)
+    row.addEventListener('mousedown', e => { e.preventDefault(); e.stopPropagation(); });
+    row.addEventListener('click', e => { const b = e.target.closest('button[data-d]'); if (!b) return; e.preventDefault(); e.stopPropagation(); datePresetPick(dlg, b.dataset.d); });
+    const before = dlg.getBoundingClientRect();
+    content.appendChild(row);
+    // The pop-up is placed by its top edge. Opened ABOVE a field (class top-*) it must grow upward; and it must not run
+    // off the bottom of the window.
+    try {
+      const grew = dlg.getBoundingClientRect().height - before.height, top = parseFloat(dlg.style.top);
+      if (grew > 0 && isFinite(top)) {
+        let nt = top;
+        if (/(^|\s)top(-|\s|$)/.test(dlg.className)) nt -= grew;
+        const over = (before.top + (nt - top)) + before.height + grew - (window.innerHeight - 6);
+        if (over > 0 && !/(^|\s)top(-|\s|$)/.test(dlg.className)) nt -= over;
+        if (nt !== top) dlg.style.top = Math.max(4, nt) + 'px';
+      }
+    } catch (e) {}
+  }
+
   // ---------- Needs attention: quick access from Workamajig's top bar ----------
   // A button left of the notifications bell, on every page, with the same number as the Today tab (your own). Clicking
   // it goes to Today and shows the list. Off Today the number comes from the last count this browser worked out (kept
@@ -6936,6 +7029,7 @@
     headerFitTick();
     needsAttentionTick();
     naTopTick();
+    datePresetTick();
     mailTaskTick();
     monthlyChipTick();
   }
