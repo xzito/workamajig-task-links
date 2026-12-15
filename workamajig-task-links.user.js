@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.131.0';
+  const VERSION = '0.132.0';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -6503,15 +6503,23 @@
       ];
     }
     const mon = dpAdd(t, dow === 0 ? 1 : dow === 6 ? 2 : 1 - dow);
+    // Months for planning run from the first to the last WORKING day (a weekend date would be moved by the scheduler).
+    const y0 = t.getFullYear(), m0 = t.getMonth();
+    const wd = (d, step) => { let x = d; while (x.getDay() === 0 || x.getDay() === 6) x = dpAdd(x, step); return x; };
     return [
       { l: 'This week', s: mon, e: dpAdd(mon, 4) }, { l: 'Next week', s: dpAdd(mon, 7), e: dpAdd(mon, 11) },
       { l: 'Next 2 weeks', s: dpAdd(mon, 7), e: dpAdd(mon, 18) },
+      { l: 'This month', s: wd(new Date(y0, m0, 1), 1), e: wd(new Date(y0, m0 + 1, 0), -1) },
+      { l: 'Next month', s: wd(new Date(y0, m0 + 1, 1), 1), e: wd(new Date(y0, m0 + 2, 0), -1) },
     ];
   }
   let dpRangeBusy = false;
   async function dateRangePick(pair, sYmd, eYmd) {
     if (dpRangeBusy) return;
     dpRangeBusy = true;
+    // The second field's calendar has to open for its day to be clicked. Keep it invisible meanwhile, or the pop-up
+    // flashes open and shut once or twice after the click (rule in uxa-dp-style).
+    document.documentElement.setAttribute('data-uxa-dpbusy', '1');
     const wait = ms => new Promise(r => setTimeout(r, ms));
     const curOf = i => { const m = /^(\d{4}-\d\d-\d\d)/.exec(String((i && i.ctx && i.ctx.datetime) || '')); return m ? m[1] : ''; };
     const dlgOn = i => { const d = document.getElementById('datepicker'); return d && d.open && document.querySelector('input.anchor') === i ? d : null; };
@@ -6547,7 +6555,7 @@
       const d = document.getElementById('datepicker'), an = document.querySelector('input.anchor');
       if (d && d.open && an) { const b = ico(an); if (b) b.click(); }
     } catch (e) { toast('Could not set both dates'); }
-    finally { dpRangeBusy = false; }
+    finally { dpRangeBusy = false; document.documentElement.removeAttribute('data-uxa-dpbusy'); }
   }
 
   let dpHooked = false;
@@ -6571,6 +6579,7 @@
       st.textContent = '#datepicker .uxa-dp-pre{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;margin:4px 2px 2px;padding-top:6px;border-top:1px solid #e6e9ee}'
         + '#datepicker .uxa-dp-pre button{all:unset;box-sizing:border-box;display:block;text-align:center;font:600 11px/1 -apple-system,Segoe UI,Roboto,sans-serif;color:#2b3a4d;background:#f2f4f7;border:1px solid #dfe3e9;border-radius:6px;padding:6px 2px;cursor:pointer;white-space:nowrap;overflow:hidden}'
         + '#datepicker .uxa-dp-pre button:hover{background:#e3f1fb;border-color:#9cc9ea;color:#0b5f96}#datepicker .uxa-dp-pre button.cur{background:#1b93d1;border-color:#1b93d1;color:#fff}'
+        + 'html[data-uxa-dpbusy] #datepicker{opacity:0 !important;pointer-events:none !important}html[data-uxa-dpbusy] #datepicker::backdrop{opacity:0 !important}'
         + '#datepicker .uxa-dp-pre .uxa-dp-cap{grid-column:1/-1;margin-top:4px;padding-top:6px;border-top:1px solid #e6e9ee;font:600 10px/1 -apple-system,Segoe UI,Roboto,sans-serif;letter-spacing:.04em;text-transform:uppercase;color:#7a8696}';
       (document.head || document.documentElement).appendChild(st);
     }
