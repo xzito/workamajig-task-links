@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.128.0';
+  const VERSION = '0.129.0';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -5643,17 +5643,19 @@
     out: '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9"/></svg>',
     in: '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13 7H9V3M9 7l4.5-4.5M3 9h4v4M7 9l-4.5 4.5"/></svg>'
   };
-  const PX_FORM = 'page.child.open[data-uxa-wide] page-body>section.grow:has(>form.frmDiaryDetails)';
+  const PX_FORM = 'page.open[data-uxa-wide] page-body>section.grow:has(>form.frmDiaryDetails)';
   function ensurePxStyle() {
     if (document.getElementById('uxa-px-style')) return;
     const st = document.createElement('style'); st.id = 'uxa-px-style';
     st.textContent = 'page.child.open[data-uxa-wide]{width:100% !important;max-width:100% !important;transform:translate3d(-100%,0,0) !important}' +
+      // A full page with a fixed width (opened by its address, e.g. a conversation: page.base.wide = 900px, left-aligned, no transform).
+      'page.base.open[data-uxa-wide]{width:100% !important;max-width:100% !important}' +
       'button.uxa-px{flex:none;display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;margin:0 8px 0 0;padding:0;' +
       'border:1px solid #b4b4b8;border-radius:10px;background:#fff;color:#333;cursor:pointer;box-sizing:border-box}' +
       'button.uxa-px:hover{background:#f2f2f4}button.uxa-px svg{pointer-events:none;display:block}' +
       // The extra button must not squeeze the header's own buttons out of sight (the "…" menu vanished behind it on a
       // narrow assignment panel): the toolbar keeps its width and the title block gives way and wraps instead.
-      'page.child.open:has(>header>button.uxa-px)>header>menu.toolbar{flex-shrink:0 !important;margin-right:8px}page.child.open:has(>header>button.uxa-px)>header>hgroup{min-width:0 !important}' +
+      'page.open:has(>header>button.uxa-px)>header>menu.toolbar{flex-shrink:0 !important;margin-right:8px}page.open:has(>header>button.uxa-px)>header>hgroup{min-width:0 !important}' +
       // Conversation form (New Post / Reply) in an expanded panel: Workamajig caps To, Subject and the editor at 560px and
       // the editor at 40rem high, so the extra room stayed empty. The form becomes a grid that fills the panel: the three
       // fields run the form's width (1200px at most), the editor takes the spare height and scrolls inside, and the
@@ -5691,14 +5693,14 @@
   }
   function pxKey(e) {
     if (!e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || e.code !== 'KeyW' || !panelExpandOn()) return;
-    const pgs = [...document.querySelectorAll('page.child.open')].filter(p => p.uxaPxBtn && p.uxaPxBtn.isConnected);
+    const pgs = [...document.querySelectorAll('page.child.open, page.base.open')].filter(p => p.uxaPxBtn && p.uxaPxBtn.isConnected);
     if (!pgs.length) return;
     e.preventDefault(); e.stopPropagation();
     pxToggle(pgs[pgs.length - 1]);
   }
   let pxKeyOn = false;
   function panelExpandTick() {
-    const pgs = document.querySelectorAll('page.child.open');
+    const pgs = document.querySelectorAll('page.child.open, page.base.open');
     if (!panelExpandOn() || !document.body.classList.contains('desktop')) {
       document.querySelectorAll('button.uxa-px').forEach(n => n.remove());
       document.querySelectorAll('page[data-uxa-wide]').forEach(n => n.removeAttribute('data-uxa-wide'));
@@ -5713,8 +5715,12 @@
     pgs.forEach(pg => {
       const x = pg.querySelector(':scope > header button.close');
       // Nothing to gain when the panel already fills the content area (narrow windows).
-      const natural = parseInt(pg.style.maxWidth, 10) || 0;
-      if (!x || (natural && room - natural < 60)) {
+      // A side panel carries its width inline. A full page (base) gets it from a class, so it is measured while not
+      // expanded; most base pages already stretch and are skipped here, as is one that is not laid out yet.
+      const isBase = pg.classList.contains('base');
+      if (isBase && !pg.hasAttribute('data-uxa-wide')) pg.uxaPxNat = pg.offsetWidth;
+      const natural = isBase ? (pg.uxaPxNat || 0) : (parseInt(pg.style.maxWidth, 10) || 0);
+      if (!x || (isBase && !natural) || (natural && room - natural < 60)) {
         if (pg.uxaPxBtn) { pg.uxaPxBtn.remove(); pg.uxaPxBtn = null; }
         pg.removeAttribute('data-uxa-wide');
         return;
