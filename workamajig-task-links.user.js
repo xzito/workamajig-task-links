@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.130.0';
+  const VERSION = '0.131.0';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -6469,6 +6469,87 @@
     const cell = dlg.querySelector('td.dp.day:not(.prev):not(.next)[data-key="' + ymd + '"]') || dlg.querySelector('td.dp.day[data-key="' + ymd + '"]');
     if (cell) cell.click(); else toast('Could not find that day in the calendar');
   }
+  // ----- Range presets: fill BOTH fields of a start/end pair -----
+  // Where the calendar's field has a partner, a second group of chips sets the two dates in one click. Pairs are only
+  // taken where the names make them certain (seen live Dec 15 2026): a report's prompt form (form.frmPrompts) names a
+  // range <Field>N1 / <Field>N2 (TransactionDate21 / TransactionDate22); schedule and assignment forms name them
+  // …Start / …Complete (PlanStart / PlanComplete, ActStart / ActComplete), each pair inside one form.
+  // Planning pairs get forward ranges (Mon-Fri), report ranges look back (Mon-Sun, months, year).
+  function datePresetPair(a) {
+    const f = a && a.closest && a.closest('form'), n = a && a.name;
+    if (!f || !n) return null;
+    let on = '', kind = 'plan', aIsStart = true;
+    const m = /^(.*\D\d*)([12])$/.exec(n);
+    if (f.classList.contains('frmPrompts')) { if (!m) return null; on = m[1] + (m[2] === '1' ? '2' : '1'); kind = 'report'; aIsStart = m[2] === '1'; }
+    else if (/Start/.test(n)) on = n.replace('Start', 'Complete');
+    else if (/Complete/.test(n)) { on = n.replace('Complete', 'Start'); aIsStart = false; }
+    else return null;
+    if (!dpField(f, on, a)) return null;
+    return { form: f, kind, start: aIsStart ? n : on, end: aIsStart ? on : n };
+  }
+  // The visible date field with this name in the form (re-read each time: Workamajig may redraw the form after a change).
+  function dpField(f, name, not) {
+    const scope = f && f.isConnected ? f : document;
+    return [...scope.querySelectorAll('input[type="cmdate"]')].find(i => i.name === name && i !== not && i.getBoundingClientRect().width > 0) || null;
+  }
+  function dateRangeList(kind, t) {
+    const dow = t.getDay();
+    if (kind === 'report') {
+      const wk = dpAdd(t, -((dow + 6) % 7)), y = t.getFullYear(), mo = t.getMonth();
+      return [
+        { l: 'This week', s: wk, e: dpAdd(wk, 6) }, { l: 'Last week', s: dpAdd(wk, -7), e: dpAdd(wk, -1) },
+        { l: 'This month', s: new Date(y, mo, 1), e: new Date(y, mo + 1, 0) }, { l: 'Last month', s: new Date(y, mo - 1, 1), e: new Date(y, mo, 0) },
+        { l: 'Year to date', s: new Date(y, 0, 1), e: t }, { l: 'Last year', s: new Date(y - 1, 0, 1), e: new Date(y - 1, 11, 31) },
+      ];
+    }
+    const mon = dpAdd(t, dow === 0 ? 1 : dow === 6 ? 2 : 1 - dow);
+    return [
+      { l: 'This week', s: mon, e: dpAdd(mon, 4) }, { l: 'Next week', s: dpAdd(mon, 7), e: dpAdd(mon, 11) },
+      { l: 'Next 2 weeks', s: dpAdd(mon, 7), e: dpAdd(mon, 18) },
+    ];
+  }
+  let dpRangeBusy = false;
+  async function dateRangePick(pair, sYmd, eYmd) {
+    if (dpRangeBusy) return;
+    dpRangeBusy = true;
+    const wait = ms => new Promise(r => setTimeout(r, ms));
+    const curOf = i => { const m = /^(\d{4}-\d\d-\d\d)/.exec(String((i && i.ctx && i.ctx.datetime) || '')); return m ? m[1] : ''; };
+    const dlgOn = i => { const d = document.getElementById('datepicker'); return d && d.open && document.querySelector('input.anchor') === i ? d : null; };
+    const ico = i => i && i.parentElement && i.parentElement.querySelector('icon.i-calendar');
+    try {
+      // Order matters on a schedule (seen live on a Must Finish On task): a changed END drags the start along to keep
+      // the duration, a changed START keeps the end and changes the duration. So the end always goes first there.
+      // On a report's range the two are independent; the end goes first only when the new start is past the old end.
+      // Workamajig recalculates after each pick, and a pick made before that settles gets overwritten: so wait between
+      // picks, then check both fields and redo what moved, once. What still differs is Workamajig's own rule.
+      const setOne = async (name, ymd) => {
+        const f = dpField(pair.form, name);
+        if (!f) return false;
+        if (curOf(f) === ymd) return true;
+        // The calendar's icon toggles it: a click while it is open on the other field only closes it, hence the loop.
+        let d = dlgOn(f);
+        for (let i = 0; i < 5 && !d; i++) { const b = ico(f); if (!b) break; b.click(); await wait(220); d = dlgOn(f); }
+        if (!d) return false;
+        datePresetPick(d, ymd);
+        for (let i = 0; i < 8; i++) { await wait(120); const x = document.getElementById('datepicker'); if (!x || !x.open) break; }
+        await wait(600);
+        return true;
+      };
+      const right = () => curOf(dpField(pair.form, pair.start)) === sYmd && curOf(dpField(pair.form, pair.end)) === eYmd;
+      for (let pass = 0; pass < 2 && !right(); pass++) {
+        const endCur = curOf(dpField(pair.form, pair.end));
+        const steps = pair.kind === 'plan' || (endCur && sYmd > endCur) ? [[pair.end, eYmd], [pair.start, sYmd]] : [[pair.start, sYmd], [pair.end, eYmd]];
+        for (const [name, ymd] of steps) { if (!(await setOne(name, ymd))) { toast('Could not open the calendar for the other date'); return; } }
+        await wait(400);
+      }
+      if (!right()) toast('Workamajig adjusted the dates: check the start and end');
+      // Both already right: close the calendar the click came from.
+      const d = document.getElementById('datepicker'), an = document.querySelector('input.anchor');
+      if (d && d.open && an) { const b = ico(an); if (b) b.click(); }
+    } catch (e) { toast('Could not set both dates'); }
+    finally { dpRangeBusy = false; }
+  }
+
   let dpHooked = false;
   function datePresetTick() {
     // The calendar opens on a click: don't wait for the next 500 ms tick. (Hooked here, not in start(), which the
@@ -6480,7 +6561,8 @@
     if (!on) { if (row) row.remove(); return; }
     const content = dlg.querySelector('.dialog-content'); if (!content) return;
     const anchor = document.querySelector('input.anchor');
-    const key = (anchor ? (anchor.name || '') + '|' + ((anchor.ctx && anchor.ctx.datetime) || anchor.value || '') : '') + '|' + dpYmd(new Date());
+    const pair = datePresetPair(anchor);
+    const key = (anchor ? (anchor.name || '') + '|' + ((anchor.ctx && anchor.ctx.datetime) || anchor.value || '') : '') + '|' + dpYmd(new Date()) + '|' + (pair ? pair.kind + pair.start + pair.end : '');
     if (row && row.dataset.k === key && row.parentElement === content) return;
     if (row) row.remove();
     if (!document.getElementById('uxa-dp-style')) {
@@ -6488,7 +6570,8 @@
       // (all:unset first: Workamajig's own button rules give them a min-width and left-aligned text)
       st.textContent = '#datepicker .uxa-dp-pre{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;margin:4px 2px 2px;padding-top:6px;border-top:1px solid #e6e9ee}'
         + '#datepicker .uxa-dp-pre button{all:unset;box-sizing:border-box;display:block;text-align:center;font:600 11px/1 -apple-system,Segoe UI,Roboto,sans-serif;color:#2b3a4d;background:#f2f4f7;border:1px solid #dfe3e9;border-radius:6px;padding:6px 2px;cursor:pointer;white-space:nowrap;overflow:hidden}'
-        + '#datepicker .uxa-dp-pre button:hover{background:#e3f1fb;border-color:#9cc9ea;color:#0b5f96}#datepicker .uxa-dp-pre button.cur{background:#1b93d1;border-color:#1b93d1;color:#fff}';
+        + '#datepicker .uxa-dp-pre button:hover{background:#e3f1fb;border-color:#9cc9ea;color:#0b5f96}#datepicker .uxa-dp-pre button.cur{background:#1b93d1;border-color:#1b93d1;color:#fff}'
+        + '#datepicker .uxa-dp-pre .uxa-dp-cap{grid-column:1/-1;margin-top:4px;padding-top:6px;border-top:1px solid #e6e9ee;font:600 10px/1 -apple-system,Segoe UI,Roboto,sans-serif;letter-spacing:.04em;text-transform:uppercase;color:#7a8696}';
       (document.head || document.documentElement).appendChild(st);
     }
     let cur = null;
@@ -6496,10 +6579,15 @@
     const t = new Date(); t.setHours(0, 0, 0, 0);
     const fmt = d => d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: d.getFullYear() !== t.getFullYear() ? 'numeric' : undefined });
     row = document.createElement('div'); row.className = 'uxa-dp-pre'; row.dataset.k = key;
-    row.innerHTML = datePresetList(t, cur).map(x => `<button type="button" tabindex="-1" data-d="${dpYmd(x.d)}" class="${cur && dpYmd(cur) === dpYmd(x.d) ? 'cur' : ''}" title="${esc((x.tip ? x.tip + ': ' : '') + fmt(x.d))}">${esc(x.l)}</button>`).join('');
+    row.innerHTML = datePresetList(t, cur).map(x => `<button type="button" tabindex="-1" data-d="${dpYmd(x.d)}" class="${cur && dpYmd(cur) === dpYmd(x.d) ? 'cur' : ''}" title="${esc((x.tip ? x.tip + ': ' : '') + fmt(x.d))}">${esc(x.l)}</button>`).join('')
+      + (pair ? '<div class="uxa-dp-cap">Set both dates</div>' + dateRangeList(pair.kind, t).map(x => `<button type="button" tabindex="-1" data-s="${dpYmd(x.s)}" data-e="${dpYmd(x.e)}" title="${esc(fmt(x.s) + ' to ' + fmt(x.e))}">${esc(x.l)}</button>`).join('') : '');
     // mousedown must not blur the field (Workamajig closes the pop-up when its field loses focus)
     row.addEventListener('mousedown', e => { e.preventDefault(); e.stopPropagation(); });
-    row.addEventListener('click', e => { const b = e.target.closest('button[data-d]'); if (!b) return; e.preventDefault(); e.stopPropagation(); datePresetPick(dlg, b.dataset.d); });
+    row.addEventListener('click', e => {
+      const r = e.target.closest('button[data-s]');
+      if (r && pair) { e.preventDefault(); e.stopPropagation(); dateRangePick(pair, r.dataset.s, r.dataset.e); return; }
+      const b = e.target.closest('button[data-d]'); if (!b) return; e.preventDefault(); e.stopPropagation(); datePresetPick(dlg, b.dataset.d);
+    });
     const before = dlg.getBoundingClientRect();
     content.appendChild(row);
     // The pop-up is placed by its top edge. Opened ABOVE a field (class top-*) it must grow upward; and it must not run
