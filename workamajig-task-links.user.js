@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.129.0';
+  const VERSION = '0.130.0';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -4548,7 +4548,7 @@
     // assignment) changes the URL's aid, and the button used to vanish while the panel was open.
     const pAid = (page.dataset && page.dataset.aid) || aid();
     if (XALL_AIDS.indexOf(pAid) < 0) { if (old) old.remove(); return; }
-    let pos = null;
+    let pos = null, host = null;
     if (pAid === 'projects.schedule.edit2') {
       const search = [...page.querySelectorAll('input')].find(i => /search/i.test(i.placeholder || '') && i.getBoundingClientRect().width);
       let bar = search ? search.parentElement : null;
@@ -4556,19 +4556,26 @@
       if (bar && /hide completed/i.test(bar.textContent || '')) {
         const ref = [...bar.querySelectorAll('h5')].find(h => /project dates/i.test(h.textContent || '')) || bar.querySelector('spacer') || search;
         const barR = bar.getBoundingClientRect(), refR = ref && ref.getBoundingClientRect();
-        if (barR.width && refR && refR.width) pos = { top: barR.top, rowH: barR.height, left: refR.right + 12 };
+        if (barR.width && refR && refR.width) { pos = { top: barR.top, rowH: barR.height, left: refR.right + 12 }; host = bar; }
       }
     } else {
       const anchor = [...page.querySelectorAll('button[data-action="menu"]')]
         .map(b => ({ b, r: b.getBoundingClientRect() })).filter(x => x.r.width > 0)
         .sort((a, b) => a.r.y - b.r.y).map(x => x.b)[0];
-      if (anchor) { const r = anchor.getBoundingClientRect(); pos = { top: r.top, rowH: r.height, left: r.right + 10 }; }
+      if (anchor) { const r = anchor.getBoundingClientRect(); pos = { top: r.top, rowH: r.height, left: r.right + 10 }; host = anchor.closest('header') || anchor.parentElement; }
     }
     if (!pos) { if (old) old.remove(); return; }
     // The button floats above every layer, so hide it only where a panel on top would actually cover that spot.
     const over = [...document.querySelectorAll('#pageContainer > page.open')].filter(p => p !== page && page.compareDocumentPosition && (page.compareDocumentPosition(p) & 4))
       .some(p => { const r = p.getBoundingClientRect(); return r.width > 0 && pos.left + 110 > r.left && pos.left < r.right && pos.top + pos.rowH > r.top && pos.top < r.bottom; });
     if (over) { if (old) old.style.display = 'none'; return; }
+    // Anything else drawn over that spot hides it too: the schedule's task details (panel#pnlAssignments) is a layer
+    // INSIDE the page, not a page of its own, and the button used to sit on top of it. Whatever is topmost at the
+    // button's place (the button itself aside) must belong to the toolbar it is anchored in.
+    if (host && document.elementsFromPoint) {
+      const hit = document.elementsFromPoint(pos.left + 40, pos.top + pos.rowH / 2).find(e => e.id !== 'uxa-xall' && !(old && old.contains(e)));
+      if (hit && !host.contains(hit) && !hit.contains(host)) { if (old) old.style.display = 'none'; return; }
+    }
     ensureExpandAllStyle();
     let b = old;
     if (!b) {
