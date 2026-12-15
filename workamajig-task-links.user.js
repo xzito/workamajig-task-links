@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.127.0';
+  const VERSION = '0.128.0';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -5643,6 +5643,7 @@
     out: '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9"/></svg>',
     in: '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13 7H9V3M9 7l4.5-4.5M3 9h4v4M7 9l-4.5 4.5"/></svg>'
   };
+  const PX_FORM = 'page.child.open[data-uxa-wide] page-body>section.grow:has(>form.frmDiaryDetails)';
   function ensurePxStyle() {
     if (document.getElementById('uxa-px-style')) return;
     const st = document.createElement('style'); st.id = 'uxa-px-style';
@@ -5652,7 +5653,21 @@
       'button.uxa-px:hover{background:#f2f2f4}button.uxa-px svg{pointer-events:none;display:block}' +
       // The extra button must not squeeze the header's own buttons out of sight (the "…" menu vanished behind it on a
       // narrow assignment panel): the toolbar keeps its width and the title block gives way and wraps instead.
-      'page.child.open:has(>header>button.uxa-px)>header>menu.toolbar{flex-shrink:0 !important;margin-right:8px}page.child.open:has(>header>button.uxa-px)>header>hgroup{min-width:0 !important}';
+      'page.child.open:has(>header>button.uxa-px)>header>menu.toolbar{flex-shrink:0 !important;margin-right:8px}page.child.open:has(>header>button.uxa-px)>header>hgroup{min-width:0 !important}' +
+      // Conversation form (New Post / Reply) in an expanded panel: Workamajig caps To, Subject and the editor at 560px and
+      // the editor at 40rem high, so the extra room stayed empty. The form becomes a grid that fills the panel: the three
+      // fields run the form's width (1200px at most), the editor takes the spare height and scrolls inside, and the
+      // Save row sits at the bottom. Scoped to [data-uxa-wide], so a normal-width panel is untouched.
+      PX_FORM + '{flex:1 1 auto !important;min-height:0;display:flex !important;flex-direction:column}' +
+      PX_FORM + '>form.frmDiaryDetails{flex:1 1 auto;min-height:0;max-width:1200px;display:grid !important;grid-template-columns:1fr 1fr;' +
+      'grid-template-rows:auto auto minmax(160px,1fr) auto auto;align-content:stretch}' +
+      PX_FORM + '>form.frmDiaryDetails>.input-control{grid-column:1/-1;max-width:none !important}' +
+      PX_FORM + '>form.frmDiaryDetails>.x1-2{width:auto !important}' +
+      PX_FORM + '>form.frmDiaryDetails>menu.toolbar,' + PX_FORM + '>form.frmDiaryDetails>div.pad-r-s:not(.x1-2){grid-column:1/-1}' +
+      PX_FORM + '>form.frmDiaryDetails>.input-control.rte{display:flex !important;flex-direction:column;min-height:0}' +
+      PX_FORM + '>form.frmDiaryDetails>.input-control.rte>.text-editor-wrapper{flex:1 1 auto;min-height:0}' +
+      PX_FORM + '>form.frmDiaryDetails>.input-control.rte>.text-editor-wrapper>.text-editor-inner{flex:1 1 auto;max-height:none !important;min-height:100px}' +
+      PX_FORM + '>form.frmDiaryDetails>.input-control.rte richtexteditor.text-editor{min-height:100%}';
     document.head.appendChild(st);
   }
   function pxApply(pg, wide) {
