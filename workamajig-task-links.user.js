@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.134.0';
+  const VERSION = '0.135.0';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -6641,10 +6641,11 @@
       const days = [0, 1, 2, 3, 4, 5, 6].map(i => String((j.dates || {})['D' + i] || '').slice(0, 10));
       if (days.some(d => !/^\d{4}-\d\d-\d\d$/.test(d))) return;
       const hours = days.map((d, i) => Math.round((j.time || []).reduce((a, r) => a + (+r['H' + i] || 0), 0) * 100) / 100);
-      const rec = { days, hours, at: Date.now() };
+      const ent = days.map((d, i) => (j.time || []).filter(r => +r['H' + i] > 0).map(r => ({ c: String(r.ClientName || '').trim() || 'No client', pn: String(r.ProjectNumber || ''), p: String(r.ProjectName || ''), t: [r.TaskID, r.TaskName].filter(Boolean).join(' - '), h: +r['H' + i] || 0, cm: String((r['H' + i + '_Props'] || {}).Comments || '') })));
+      const rec = { days, hours, ent, at: Date.now() };
       days.forEach(d => wks.data.set(d, rec));
       if (j.firstDayOfWeek >= 0 && j.firstDayOfWeek <= 6 && j.firstDayOfWeek !== wks.fdow) { wks.fdow = j.firstDayOfWeek; try { localStorage.setItem('uxa.wkFdow', String(wks.fdow)); } catch (e) {} }
-    }).catch(() => {}).then(() => { wks.loading = false; weekStripTick(); });
+    }).catch(() => {}).then(() => { wks.loading = false; weekStripTick(); timeBlocksTick(); });
   }
   function wksLoadExp() {
     const uk = window.System && System.user && System.user.userKey;
@@ -6659,7 +6660,7 @@
       const me = ((d || {}).table || []).find(u => u && u.UserKey === uk);
       const v = me ? WKS_HF.map(k => +me[k] || 0) : [];
       wks.exp = v.some(x => x > 0) ? v.map(x => x >= 1 ? x : x > 0 ? day : 0) : [0, day, day, day, day, day, 0];
-    }).catch(() => {}).then(() => { wks.expAt = Date.now(); wks.expBusy = false; weekStripTick(); });
+    }).catch(() => {}).then(() => { wks.expAt = Date.now(); wks.expBusy = false; weekStripTick(); timeBlocksTick(); });
   }
   async function wksGo(pg, ymd) {
     if (wks.busy) return;
@@ -6683,16 +6684,26 @@
     } catch (e) { toast('Could not change the day'); }
     finally { wks.busy = false; document.documentElement.removeAttribute('data-uxa-dpbusy'); }
   }
+  // The date the page is on, from its header: one day in day view ("Wednesday, December 16, 2026"), the week's first
+  // day in week view ("12/13/2026 - 12/19/2026").
+  function wksCur(pg) {
+    // Two h2 share the header: the day's and the week's range; Workamajig hides the one not in use (bind-hidden).
+    const h2 = pg && [...pg.querySelectorAll(':scope > header h2')].find(x => !x.classList.contains('bind-hidden')), t = (h2 && h2.textContent) || '';
+    let m = /([A-Z][a-z]+)\s+(\d{1,2}),\s+(\d{4})/.exec(t);
+    if (m) { const d = new Date(m[1] + ' ' + m[2] + ', ' + m[3]); return isNaN(d) ? null : { d, week: false }; }
+    m = /(\d{1,2})\/(\d{1,2})\/(\d{4})\s*-\s*\d/.exec(t);
+    if (m) { const d = new Date(+m[3], +m[1] - 1, +m[2]); return isNaN(d) ? null : { d, week: true }; }
+    return null;
+  }
   function weekStripTick() {
     const pg = document.querySelector('page.open[data-aid="user.timeEntry.edit"]');
     let el = document.querySelector('.uxa-wk');
     const tabs = pg && pg.querySelector('page-body nav.tabs');
     const dayTab = tabs && [...tabs.querySelectorAll('button')].find(b => /^day view$/i.test((b.textContent || '').trim()));
     const bar = tabs && tabs.closest('menu');
-    const h2 = pg && pg.querySelector(':scope > header h2');
-    const m = h2 && /([A-Z][a-z]+)\s+(\d{1,2}),\s+(\d{4})/.exec(h2.textContent || '');
-    const cur = m ? new Date(m[1] + ' ' + m[2] + ', ' + m[3]) : null;
-    if (!weekStripOn() || !document.body.classList.contains('desktop') || !bar || !dayTab || !dayTab.classList.contains('active') || !cur || isNaN(cur)) { if (el) el.remove(); return; }
+    const cc = wksCur(pg), cur = cc && cc.d, wk = !!(cc && cc.week), tbOn = tb.on && timeBlocksOn();
+    // Day view always; on the blocks tab also over the week view, where no day is selected until one is picked.
+    if (!weekStripOn() || !document.body.classList.contains('desktop') || !bar || !dayTab || !cur || !(tbOn || (!wk && dayTab.classList.contains('active')))) { if (el) el.remove(); return; }
     if (!document.getElementById('uxa-wk-style')) {
       const st = document.createElement('style'); st.id = 'uxa-wk-style';
       st.textContent = 'html[data-uxa-dpbusy] #datepicker{opacity:0 !important;pointer-events:none !important}html[data-uxa-dpbusy] #datepicker::backdrop{opacity:0 !important}'
@@ -6709,13 +6720,13 @@
         + '.uxa-wk .tot{margin-left:14px;font-size:12px;color:#66666b}.uxa-wk[data-busy] .dy,.uxa-wk[data-busy] .nv,.uxa-wk[data-busy] .tdy{opacity:.55;pointer-events:none}';
       (document.head || document.documentElement).appendChild(st);
     }
-    const sel = dpYmd(cur), today = dpYmd(new Date());
-    const rec = wks.data.get(sel);
-    if ((!rec || Date.now() - rec.at > WKS_TTL) && !wks.loading && !document.hidden) wksLoad(sel);
+    const base = dpYmd(cur), sel = wk ? tb.pick : base, today = dpYmd(new Date());
+    const rec = wks.data.get(base);
+    if ((!rec || Date.now() - rec.at > WKS_TTL) && !wks.loading && !document.hidden) wksLoad(base);
     if (Date.now() - wks.expAt > WKS_EXP_TTL && !wks.expBusy && !document.hidden) wksLoadExp();
     const start = dpAdd(cur, -((cur.getDay() - wks.fdow + 7) % 7));
     const days = rec ? rec.days : [0, 1, 2, 3, 4, 5, 6].map(i => dpYmd(dpAdd(start, i)));
-    const key = sel + '|' + today + '|' + (rec ? rec.at : 0) + '|' + days[0] + '|' + (wks.busy ? 1 : 0) + '|' + wks.exp.join(',');
+    const key = base + '|' + sel + '|' + (wk ? 1 : 0) + '|' + today + '|' + (rec ? rec.at : 0) + '|' + days[0] + '|' + (wks.busy ? 1 : 0) + '|' + wks.exp.join(',');
     if (el && el.dataset.k === key && el.nextElementSibling === bar) return;
     if (!el) {
       el = document.createElement('div'); el.className = 'uxa-wk';
@@ -6723,15 +6734,20 @@
         const b = e.target.closest('button[data-go]'); if (!b) return;
         e.preventDefault(); e.stopPropagation();
         const p = document.querySelector('page.open[data-aid="user.timeEntry.edit"]');
+        if (el.dataset.wk) {   // over the week view: arrows use Workamajig's own (they move a week there), a day only picks the blocks' detail
+          if (b.dataset.dir) { const mv = p ? p.querySelectorAll(':scope > header button[data-action="moveDate"]') : []; const x = mv[b.dataset.dir === '1' ? 1 : 0]; tb.pick = ''; if (x) x.click(); }
+          else tb.pick = tb.pick === b.dataset.go ? '' : b.dataset.go;
+          weekStripTick(); timeBlocksTick(); return;
+        }
         if (p && b.dataset.go !== el.dataset.sel) { el.setAttribute('data-busy', '1'); wksGo(p, b.dataset.go).then(() => { el.removeAttribute('data-busy'); weekStripTick(); }); }
       });
     }
-    el.dataset.k = key; el.dataset.sel = sel;
+    el.dataset.k = key; el.dataset.sel = sel; if (wk) el.dataset.wk = '1'; else delete el.dataset.wk;
     const fmtH = h => h ? String(Math.round(h * 100) / 100) + ' h' : '\u2013';
     const RR = 27.5, RC = 2 * Math.PI * RR;
     const expWk = days.reduce((a, ymd) => a + (wks.exp[new Date(+ymd.slice(0, 4), +ymd.slice(5, 7) - 1, +ymd.slice(8, 10)).getDay()] || 0), 0);
     const arrow = d => '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="' + (d < 0 ? 'M10 3 5 8l5 5' : 'M6 3l5 5-5 5') + '"/></svg>';
-    el.innerHTML = `<button type="button" class="nv" data-go="${dpYmd(dpAdd(cur, -7))}" title="Previous week" aria-label="Previous week">${arrow(-1)}</button>`
+    el.innerHTML = `<button type="button" class="nv" data-dir="-1" data-go="${dpYmd(dpAdd(cur, -7))}" title="Previous week" aria-label="Previous week">${arrow(-1)}</button>`
       + days.map((ymd, i) => {
         const d = new Date(+ymd.slice(0, 4), +ymd.slice(5, 7) - 1, +ymd.slice(8, 10)), we = d.getDay() === 0 || d.getDay() === 6;
         const h = rec ? rec.hours[i] : null;
@@ -6741,10 +6757,149 @@ const t = wks.exp[d.getDay()] || 0, pct = h == null ? 0 : t ? Math.min(h / t, 1)
           + (pct > 0 ? `<circle cx="30" cy="30" r="${RR}" fill="none" stroke="${t && h >= t ? '#2e9e5b' : '#1b93d1'}" stroke-width="3.5" stroke-linecap="round" stroke-dasharray="${(RC * pct).toFixed(1)} ${RC.toFixed(1)}" transform="rotate(-90 30 30)"/>` : '') + '</svg>';
         return `<button type="button" class="dy${ymd === sel ? ' sel' : ''}${ymd === today ? ' td' : ''}${we ? ' we' : ''}" data-go="${ymd}" title="${esc(tip)}">${ring}<span class="in"><span class="w">${esc(d.toLocaleDateString('en-US', { weekday: 'short' }))}</span><span class="n">${d.getDate()}</span><span class="h">${h == null ? '' : fmtH(h)}</span></span></button>`;
       }).join('')
-      + `<button type="button" class="nv" data-go="${dpYmd(dpAdd(cur, 7))}" title="Next week" aria-label="Next week">${arrow(1)}</button>`
-      + (sel === today ? '' : `<button type="button" class="tdy" data-go="${today}">today</button>`)
+      + `<button type="button" class="nv" data-dir="1" data-go="${dpYmd(dpAdd(cur, 7))}" title="Next week" aria-label="Next week">${arrow(1)}</button>`
+      + (wk || sel === today ? '' : `<button type="button" class="tdy" data-go="${today}">today</button>`)
       + (rec ? `<span class="tot">Week: ${esc(String(Math.round(rec.hours.reduce((a, b) => a + b, 0) * 100) / 100))}${expWk ? ' of ' + esc(String(Math.round(expWk * 100) / 100)) : ''} h</span>` : '');
     if (el.nextElementSibling !== bar) bar.parentElement.insertBefore(el, bar);
+  }
+
+  // ---------- My Time: blocks tab ----------
+  // A third tab beside "day view" and "week view": the week as seven columns of blocks, each block as tall as its
+  // hours and coloured by client, with no times (a calendar-like picture of where the time went). Workamajig's two
+  // tables are untouched: while the tab is on, its view stack is hidden by CSS (section[data-uxa-tb]) and our panel
+  // sits in its place; clicking either native tab turns ours off. The page header is the only source of the date
+  // (wksCur): from the day view the selected day is highlighted with its detail beside it and a column click goes to
+  // that day (wksGo); from the week view no day is selected, the side shows the week's totals and a column click only
+  // picks that day's detail. Workamajig's own day / week preference is never changed. Data = the week strip's one
+  // getData call (wks.data, re-read on entering the tab; nothing can be edited while it is on). Read-only.
+  // Gated via timeBlocksOn() (sync rewrites it to ON('time.blocks')).
+  function timeBlocksOn() { return true; }
+  const TB_PX = 34;                                // height of one hour
+  const TB_COL = ['#f6c26b', '#8fd3b6', '#a9b8f5', '#f2a3a3', '#b9dff5', '#d7b8f0', '#f5d98a', '#a8e0d8', '#f7b89a', '#c6dc9a', '#e9b3d2', '#b8c4d0'];
+  const tb = { on: false, pick: '', grp: (() => { try { const v = localStorage.getItem('uxa.tbGrp'); return v === 'project' || v === 'entry' ? v : 'client'; } catch (e) { return 'client'; } })() };
+  // A colour per client: its own (from its name, so it stays the same week to week) unless another client in view
+  // already has it, then the next free one, taken in name order.
+  function tbColors(names) {
+    const out = new Map(), used = new Set();
+    for (const name of [...new Set(names)].sort()) {
+      let h = 0; for (const ch of String(name)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+      let i = h % TB_COL.length;
+      for (let n = 0; n < TB_COL.length && used.has(i); n++) i = (i + 1) % TB_COL.length;
+      used.add(i); out.set(name, TB_COL[i]);
+    }
+    return out;
+  }
+  function tbSet(on) {
+    tb.on = on; tb.pick = '';
+    if (on) wks.data.forEach(r => { r.at = 0; });   // entering: read the week again
+    timeBlocksTick(); weekStripTick();
+  }
+  function timeBlocksTick() {
+    const pg = document.querySelector('page.open[data-aid="user.timeEntry.edit"]');
+    const sec = pg && pg.querySelector('page-body > section');
+    const tabs = sec && sec.querySelector(':scope > menu nav.tabs');
+    const bar = tabs && tabs.closest('menu');
+    const stack = sec && sec.querySelector(':scope > cmviewstack');
+    let btn = tabs && tabs.querySelector('.uxa-tb-tab'), el = document.querySelector('.uxa-tb');
+    if (!pg) tb.on = false;
+    if (!timeBlocksOn() || !document.body.classList.contains('desktop') || !tabs || !stack) {
+      if (btn) btn.remove(); if (el) el.remove();
+      document.querySelectorAll('[data-uxa-tb]').forEach(x => x.removeAttribute('data-uxa-tb'));
+      return;
+    }
+    if (!document.getElementById('uxa-tb-style')) {
+      const st = document.createElement('style'); st.id = 'uxa-tb-style';
+      st.textContent = 'section[data-uxa-tb] > cmviewstack{display:none !important}'
+        + 'section[data-uxa-tb] nav.tabs button.active:not(.uxa-tb-tab){border-bottom-color:transparent !important}'
+        + 'nav.tabs button.uxa-tb-tab.uxa-on{border:none !important;border-bottom:2px solid rgb(34,193,206) !important}'
+        + '.uxa-tb{flex:1 1 0;min-height:0;overflow:auto;display:flex;align-items:flex-start;gap:28px;font-family:LexendDeca,"Open Sans",Helvetica,Arial,sans-serif;color:#2f2f2f;font-size:12px}'
+        + '.uxa-tb button{all:unset;box-sizing:border-box;cursor:pointer}'
+        + '.uxa-tb .main{flex:1 1 0;min-width:0}.uxa-tb .opts{display:flex;align-items:center;gap:10px;margin-bottom:12px;color:#77777c;font-size:11px}'
+        + '.uxa-tb .seg{display:inline-flex;border:1px solid #c9c9cd;border-radius:8px;overflow:hidden}.uxa-tb .seg button{padding:5px 12px;font-size:11px;color:#55555a}.uxa-tb .seg button:hover{background:#f3f3f5}.uxa-tb .seg button.on{background:#e3f1fb;color:#0b5f96;font-weight:600}'
+        + '.uxa-tb .grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px}'
+        + '.uxa-tb .col{min-width:0;border-radius:8px;padding:6px 4px 4px;cursor:pointer}.uxa-tb .col:hover{background:#f6f6f8}.uxa-tb .col.sel{background:#eef6fc}'
+        + '.uxa-tb .hd{display:flex;flex-direction:column;align-items:center;gap:3px;padding-bottom:7px;margin-bottom:6px;border-bottom:1px solid #dcdce0}'
+        + '.uxa-tb .hd .w{font-size:10px;line-height:1;text-transform:uppercase;color:#77777c}.uxa-tb .hd .n{font-size:17px;line-height:1;font-weight:500}.uxa-tb .hd .t{font-size:11px;line-height:1;color:#77777c}'
+        + '.uxa-tb .col.td .n{color:#0b5f96}.uxa-tb .col.we .n,.uxa-tb .col.we .w{opacity:.6}'
+        + '.uxa-tb .st{position:relative}.uxa-tb .b{box-sizing:border-box;border-radius:6px;padding:2px 7px;margin-bottom:2px;overflow:hidden;font-size:11px;line-height:1.3;color:#24262b}'
+        + '.uxa-tb .b b,.uxa-tb .b span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.uxa-tb .b b{font-weight:600}.uxa-tb .b span{opacity:.8}'
+        + '.uxa-tb .ln{position:absolute;left:0;right:0;border-top:1.5px dashed #9a9aa0;pointer-events:none}'
+        + '.uxa-tb .side{flex:none;width:300px;position:sticky;top:0}.uxa-tb .side h4{margin:0 0 2px;font-size:14px;font-weight:600}.uxa-tb .side .sub{color:#77777c;margin-bottom:8px}'
+        + '.uxa-tb .bar{display:flex;height:14px;border-radius:7px;overflow:hidden;background:#e6e6ea;margin-bottom:10px}'
+        + '.uxa-tb .row{display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-bottom:1px solid #e6e6ea}.uxa-tb .row span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.uxa-tb .row span:last-child{flex:none;color:#55555a}'
+        + '.uxa-tb .dot{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px}'
+        + '.uxa-tb .cap{margin:16px 0 4px;font-size:10px;text-transform:uppercase;letter-spacing:.04em;color:#77777c}'
+        + '.uxa-tb .en{padding:6px 0;border-bottom:1px solid #e6e6ea}.uxa-tb .en .a{display:flex;justify-content:space-between;gap:10px;font-weight:600}.uxa-tb .en .a span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.uxa-tb .en .a span:last-child{flex:none;white-space:nowrap}.uxa-tb .en .c{color:#55555a;margin-top:2px}'
+        + '.uxa-tb .lk{margin-top:12px;color:#0b78b8;font-size:11px}.uxa-tb .lk:hover{text-decoration:underline}.uxa-tb .msg{padding:24px 0;color:#77777c}';
+      (document.head || document.documentElement).appendChild(st);
+    }
+    if (!btn) {
+      btn = document.createElement('button'); btn.type = 'button'; btn.className = 'btn-std text bottom lowercase uxa-tb-tab'; btn.textContent = 'blocks';
+      btn.title = 'Where the time went: blocks sized by hours';
+      btn.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); if (!tb.on) tbSet(true); });
+      tabs.appendChild(btn);
+      if (!tabs.uxaTb) { tabs.uxaTb = true; tabs.addEventListener('click', e => { const b = e.target.closest('button'); if (b && !b.classList.contains('uxa-tb-tab') && tb.on) tbSet(false); }, true); }
+    }
+    btn.classList.toggle('uxa-on', tb.on);
+    if (sec.hasAttribute('data-uxa-tb') !== tb.on) sec.toggleAttribute('data-uxa-tb', tb.on);
+    if (!tb.on) { if (el) el.remove(); return; }
+    const cc = wksCur(pg);
+    if (!cc) return;
+    const base = dpYmd(cc.d), rec = wks.data.get(base), today = dpYmd(new Date());
+    if ((!rec || Date.now() - rec.at > WKS_TTL) && !wks.loading && !document.hidden) wksLoad(base);
+    if (Date.now() - wks.expAt > WKS_EXP_TTL && !wks.expBusy && !document.hidden) wksLoadExp();
+    const day = cc.week ? tb.pick : base;
+    const key = [base, cc.week ? 1 : 0, day, rec ? rec.at : 0, tb.grp, wks.exp.join(','), today].join('|');
+    if (el && el.dataset.k === key && el.previousElementSibling === bar) return;
+    if (!el) {
+      el = document.createElement('div'); el.className = 'uxa-tb';
+      el.addEventListener('click', e => {
+        const p = document.querySelector('page.open[data-aid="user.timeEntry.edit"]'), c = wksCur(p);
+        const g = e.target.closest('button[data-grp]'), a = e.target.closest('button[data-act]'), col = e.target.closest('.col[data-day]');
+        if (g) { tb.grp = g.dataset.grp; try { localStorage.setItem('uxa.tbGrp', tb.grp); } catch (x) {} timeBlocksTick(); }
+        else if (a) { if (a.dataset.act === 'table') tbSet(false); else { tb.pick = ''; timeBlocksTick(); weekStripTick(); } }
+        else if (col && c) {
+          if (c.week) { tb.pick = tb.pick === col.dataset.day ? '' : col.dataset.day; timeBlocksTick(); weekStripTick(); }
+          else if (col.dataset.day !== dpYmd(c.d)) wksGo(p, col.dataset.day).then(() => { timeBlocksTick(); weekStripTick(); });
+        }
+      });
+    }
+    el.dataset.k = key;
+    if (el.previousElementSibling !== bar) bar.insertAdjacentElement('afterend', el);
+    if (!rec || !rec.ent) { el.innerHTML = '<div class="msg">Loading the week…</div>'; return; }
+    const r2 = x => String(Math.round(x * 100) / 100);
+    const cmap = tbColors([].concat(...rec.ent).map(e => e.c)), tbColor = c => cmap.get(c) || TB_COL[0];
+    const dOf = ymd => new Date(+ymd.slice(0, 4), +ymd.slice(5, 7) - 1, +ymd.slice(8, 10));
+    const group = list => {
+      if (tb.grp === 'entry') return list.map(e => ({ c: e.c, a: [e.pn, e.t].filter(Boolean).join(' ') || e.c, b: e.cm, h: e.h }));
+      const m = new Map();
+      for (const e of list) { const k = tb.grp === 'client' ? e.c : e.c + '|' + e.pn; const o = m.get(k) || { c: e.c, a: tb.grp === 'client' ? e.c : [e.pn, e.p].filter(Boolean).join(' ') || e.c, h: 0, n: 0 }; o.h += e.h; o.n++; m.set(k, o); }
+      return [...m.values()].sort((x, y) => y.h - x.h).map(o => { o.b = o.n + (o.n > 1 ? ' entries' : ' entry'); return o; });
+    };
+    const blk = o => `<div class="b" style="background:${tbColor(o.c)};height:${Math.max(Math.round(o.h * TB_PX) - 2, 18)}px" title="${esc(o.a + ': ' + r2(o.h) + ' h' + (o.b ? ' · ' + o.b : ''))}"><b>${esc(o.a)} · ${r2(o.h)} h</b>${o.h * TB_PX >= 34 && o.b ? `<span>${esc(o.b)}</span>` : ''}</div>`;
+    const maxH = Math.max(8, ...rec.hours, ...wks.exp) + 0.5;
+    const cols = rec.days.map((ymd, i) => {
+      const d = dOf(ymd), t = wks.exp[d.getDay()] || 0, we = d.getDay() === 0 || d.getDay() === 6;
+      return `<div class="col${ymd === day ? ' sel' : ''}${ymd === today ? ' td' : ''}${we ? ' we' : ''}" data-day="${ymd}"><div class="hd"><span class="w">${esc(d.toLocaleDateString('en-US', { weekday: 'short' }))}</span><span class="n">${d.getDate()}</span><span class="t">${rec.hours[i] ? r2(rec.hours[i]) + ' h' : '–'}</span></div>`
+        + `<div class="st" style="min-height:${Math.round(maxH * TB_PX)}px">${group(rec.ent[i]).map(blk).join('')}${t ? `<i class="ln" style="top:${Math.round(t * TB_PX)}px" title="${esc(r2(t) + ' h expected')}"></i>` : ''}</div></div>`;
+    }).join('');
+    // Side: the picked day (or the whole week) split by client, then that day's entries.
+    const di = day ? rec.days.indexOf(day) : -1;
+    const list = di >= 0 ? rec.ent[di] : [].concat(...rec.ent);
+    const sum = list.reduce((a, e) => a + e.h, 0);
+    const shown = di >= 0 ? rec.hours[di] : rec.hours.reduce((x, y) => x + y, 0);   // the strip's figures (days rounded first)
+    const expH = di >= 0 ? (wks.exp[dOf(day).getDay()] || 0) : rec.days.reduce((a, ymd) => a + (wks.exp[dOf(ymd).getDay()] || 0), 0);
+    const byC = new Map(); for (const e of list) byC.set(e.c, (byC.get(e.c) || 0) + e.h);
+    const cl = [...byC.entries()].sort((x, y) => y[1] - x[1]);
+    const full = Math.max(sum, expH) || 1;
+    const title = di >= 0 ? dOf(day).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }) : 'Week of ' + dOf(rec.days[0]).toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
+    const side = `<h4>${esc(title)}</h4><div class="sub">${r2(shown)}${expH ? ' of ' + r2(expH) : ''} h</div>`
+      + `<div class="bar">${cl.map(([c, h]) => `<div style="background:${tbColor(c)};width:${(h / full * 100).toFixed(2)}%" title="${esc(c + ': ' + r2(h) + ' h')}"></div>`).join('')}</div>`
+      + (cl.length ? cl.map(([c, h]) => `<div class="row"><span><i class="dot" style="background:${tbColor(c)}"></i>${esc(c)}</span><span>${r2(h)} h · ${Math.round(h / sum * 100)}%</span></div>`).join('') : '<div class="msg">No time logged</div>')
+      + (di >= 0 && list.length ? '<div class="cap">Entries</div>' + list.map(e => `<div class="en"><div class="a"><span><i class="dot" style="background:${tbColor(e.c)}"></i>${esc([e.pn, e.t].filter(Boolean).join(' ') || e.c)}</span><span>${r2(e.h)} h</span></div>${e.cm ? `<div class="c">${esc(e.cm)}</div>` : ''}</div>`).join('') : '')
+      + (cc.week ? (di >= 0 ? '<button type="button" class="lk" data-act="week">Show the whole week</button>' : '') : '<button type="button" class="lk" data-act="table">Open this day in day view</button>');
+    const seg = [['client', 'Client'], ['project', 'Project'], ['entry', 'Entry']].map(([k, l]) => `<button type="button" data-grp="${k}"${tb.grp === k ? ' class="on"' : ''}>${l}</button>`).join('');
+    el.innerHTML = `<div class="main"><div class="opts"><span>Blocks by</span><span class="seg">${seg}</span></div><div class="grid">${cols}</div></div><div class="side">${side}</div>`;
   }
 
   // ---------- Needs attention: quick access from Workamajig's top bar ----------
@@ -7290,6 +7445,7 @@ const t = wks.exp[d.getDay()] || 0, pct = h == null ? 0 : t ? Math.min(h / t, 1)
     naTopTick();
     datePresetTick();
     weekStripTick();
+    timeBlocksTick();
     mailTaskTick();
     monthlyChipTick();
   }
