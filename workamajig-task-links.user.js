@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.133.0';
+  const VERSION = '0.134.0';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -6621,10 +6621,18 @@
   // call, the one the week view makes: Framework.CommonObjects.Time.getData {UserKey, StartDate} returns the whole
   // week whatever day is passed (top level: time[] with H0..H6 per row, dates.D0..D6, firstDayOfWeek; ~0.1 s). The
   // strip follows Workamajig's timesheet week (Sunday first here). Read-only.
+  // Each day is a circle whose outline fills with hours logged / hours expected that day, green once complete.
+  // Expected hours come from the person's own row in Modules.Project.Traffic.loadRMStaff (HoursSunday..HoursSaturday,
+  // ~0.1 s, read once an hour). Those fields are often a token value (0.25 at Xzito) or unset, so: a value of 1 or
+  // more is used as is; a smaller value above 0 means "works that day" and counts as WKS_DAY hours; 0 next to other
+  // days that are set means no hours expected; nothing set at all (or the row unreadable) means WKS_DAY on Mon-Fri.
+  // The day length is the viewer's own Scheduling "Max hours" (initRM session.trafficRM.MaxHours), the figure
+  // Workamajig's Scheduling tiles use for over / available; WKS_DAY only when that is not set.
   // Gated via weekStripOn() (sync rewrites it to ON('time.weekstrip')).
   function weekStripOn() { return true; }
-  const WKS_TTL = 30 * 1000;
-  const wks = { data: new Map(), loading: false, busy: false, fdow: (() => { try { const v = +localStorage.getItem('uxa.wkFdow'); return v >= 0 && v <= 6 ? v : 0; } catch (e) { return 0; } })() };
+  const WKS_TTL = 30 * 1000, WKS_DAY = 8, WKS_EXP_TTL = 60 * 60 * 1000;
+  const WKS_HF = ['HoursSunday', 'HoursMonday', 'HoursTuesday', 'HoursWednesday', 'HoursThursday', 'HoursFriday', 'HoursSaturday'];   // by Date.getDay()
+  const wks = { data: new Map(), loading: false, busy: false, exp: [0, WKS_DAY, WKS_DAY, WKS_DAY, WKS_DAY, WKS_DAY, 0], expAt: 0, expBusy: false, fdow: (() => { try { const v = +localStorage.getItem('uxa.wkFdow'); return v >= 0 && v <= 6 ? v : 0; } catch (e) { return 0; } })() };
   function wksLoad(ymd) {
     const uk = window.System && System.user && System.user.userKey;
     if (wks.loading || !uk) return;
@@ -6637,6 +6645,21 @@
       days.forEach(d => wks.data.set(d, rec));
       if (j.firstDayOfWeek >= 0 && j.firstDayOfWeek <= 6 && j.firstDayOfWeek !== wks.fdow) { wks.fdow = j.firstDayOfWeek; try { localStorage.setItem('uxa.wkFdow', String(wks.fdow)); } catch (e) {} }
     }).catch(() => {}).then(() => { wks.loading = false; weekStripTick(); });
+  }
+  function wksLoadExp() {
+    const uk = window.System && System.user && System.user.userKey;
+    if (wks.expBusy || !uk) return;
+    wks.expBusy = true;
+    Promise.all([
+      call('Modules.Project.Traffic', 'loadRMStaff', {}).catch(() => ({})),
+      call('Modules.Project.Traffic', 'initRM', {}).catch(() => ({}))
+    ]).then(([d, i]) => {
+      let day = WKS_DAY;
+      try { let t = (((i || {}).init || {}).session || {}).trafficRM; if (typeof t === 'string') t = JSON.parse(t); if (t && +t.MaxHours > 0) day = +t.MaxHours; } catch (e) {}
+      const me = ((d || {}).table || []).find(u => u && u.UserKey === uk);
+      const v = me ? WKS_HF.map(k => +me[k] || 0) : [];
+      wks.exp = v.some(x => x > 0) ? v.map(x => x >= 1 ? x : x > 0 ? day : 0) : [0, day, day, day, day, day, 0];
+    }).catch(() => {}).then(() => { wks.expAt = Date.now(); wks.expBusy = false; weekStripTick(); });
   }
   async function wksGo(pg, ymd) {
     if (wks.busy) return;
@@ -6675,12 +6698,13 @@
       st.textContent = 'html[data-uxa-dpbusy] #datepicker{opacity:0 !important;pointer-events:none !important}html[data-uxa-dpbusy] #datepicker::backdrop{opacity:0 !important}'
         + '.uxa-wk{flex:none;display:flex;align-items:center;gap:4px;padding:0 0 12px;font-family:LexendDeca,"Open Sans",Helvetica,Arial,sans-serif;color:#2f2f2f}'
         + '.uxa-wk button{all:unset;box-sizing:border-box;cursor:pointer}'
-        + '.uxa-wk .dy{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;width:58px;height:48px;border:1px solid #c9c9cd;border-radius:10px;background:#fff}'
-        + '.uxa-wk .dy:hover{background:#f3f3f5;border-color:#8a8a8f}'
-        + '.uxa-wk .dy .w{font-size:10px;line-height:1;color:#77777c}.uxa-wk .dy .n{font-size:14px;line-height:1;font-weight:500}.uxa-wk .dy .h{font-size:10px;line-height:1;color:#8a8a8f}'
-        + '.uxa-wk .dy.we{background:#f4f4f6}.uxa-wk .dy.td .n{text-decoration:underline;text-underline-offset:3px}'
-        + '.uxa-wk .dy.sel,.uxa-wk .dy.sel:hover{background:#e3f1fb;border-color:#1b93d1}.uxa-wk .dy.sel .w,.uxa-wk .dy.sel .n,.uxa-wk .dy.sel .h{color:#0b5f96}'
-        + '.uxa-wk .nv{display:inline-flex;align-items:center;justify-content:center;width:26px;height:48px;border-radius:8px;color:#55555a}.uxa-wk .nv:hover{background:#f0f0f2}'
+        + '.uxa-wk .dy{position:relative;width:60px;height:60px;border-radius:50%;margin:0 1px}.uxa-wk .dy svg{position:absolute;inset:0;width:60px;height:60px}'
+        + '.uxa-wk .dy .in{position:absolute;inset:5px;border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}'
+        + '.uxa-wk .dy:hover .in{background:#f0f0f2}'
+        + '.uxa-wk .dy .w{font-size:9px;line-height:1;color:#77777c}.uxa-wk .dy .n{font-size:14px;line-height:1;font-weight:500}.uxa-wk .dy .h{font-size:9px;line-height:1;color:#8a8a8f}'
+        + '.uxa-wk .dy.we .w,.uxa-wk .dy.we .n{opacity:.6}.uxa-wk .dy.td .n{text-decoration:underline;text-underline-offset:3px}'
+        + '.uxa-wk .dy.sel .in,.uxa-wk .dy.sel:hover .in{background:#e3f1fb}.uxa-wk .dy.sel .w,.uxa-wk .dy.sel .n,.uxa-wk .dy.sel .h{color:#0b5f96;opacity:1}'
+        + '.uxa-wk .nv{display:inline-flex;align-items:center;justify-content:center;width:26px;height:60px;border-radius:8px;color:#55555a}.uxa-wk .nv:hover{background:#f0f0f2}'
         + '.uxa-wk .tdy{margin-left:8px;height:32px;padding:0 12px;border:1px solid #b4b4b8;border-radius:10px;background:#fff;font-size:10px;text-transform:lowercase}.uxa-wk .tdy:hover{background:#f3f3f5}'
         + '.uxa-wk .tot{margin-left:14px;font-size:12px;color:#66666b}.uxa-wk[data-busy] .dy,.uxa-wk[data-busy] .nv,.uxa-wk[data-busy] .tdy{opacity:.55;pointer-events:none}';
       (document.head || document.documentElement).appendChild(st);
@@ -6688,9 +6712,10 @@
     const sel = dpYmd(cur), today = dpYmd(new Date());
     const rec = wks.data.get(sel);
     if ((!rec || Date.now() - rec.at > WKS_TTL) && !wks.loading && !document.hidden) wksLoad(sel);
+    if (Date.now() - wks.expAt > WKS_EXP_TTL && !wks.expBusy && !document.hidden) wksLoadExp();
     const start = dpAdd(cur, -((cur.getDay() - wks.fdow + 7) % 7));
     const days = rec ? rec.days : [0, 1, 2, 3, 4, 5, 6].map(i => dpYmd(dpAdd(start, i)));
-    const key = sel + '|' + today + '|' + (rec ? rec.at : 0) + '|' + days[0] + '|' + (wks.busy ? 1 : 0);
+    const key = sel + '|' + today + '|' + (rec ? rec.at : 0) + '|' + days[0] + '|' + (wks.busy ? 1 : 0) + '|' + wks.exp.join(',');
     if (el && el.dataset.k === key && el.nextElementSibling === bar) return;
     if (!el) {
       el = document.createElement('div'); el.className = 'uxa-wk';
@@ -6703,16 +6728,22 @@
     }
     el.dataset.k = key; el.dataset.sel = sel;
     const fmtH = h => h ? String(Math.round(h * 100) / 100) + ' h' : '\u2013';
+    const RR = 27.5, RC = 2 * Math.PI * RR;
+    const expWk = days.reduce((a, ymd) => a + (wks.exp[new Date(+ymd.slice(0, 4), +ymd.slice(5, 7) - 1, +ymd.slice(8, 10)).getDay()] || 0), 0);
     const arrow = d => '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="' + (d < 0 ? 'M10 3 5 8l5 5' : 'M6 3l5 5-5 5') + '"/></svg>';
     el.innerHTML = `<button type="button" class="nv" data-go="${dpYmd(dpAdd(cur, -7))}" title="Previous week" aria-label="Previous week">${arrow(-1)}</button>`
       + days.map((ymd, i) => {
         const d = new Date(+ymd.slice(0, 4), +ymd.slice(5, 7) - 1, +ymd.slice(8, 10)), we = d.getDay() === 0 || d.getDay() === 6;
         const h = rec ? rec.hours[i] : null;
-        return `<button type="button" class="dy${ymd === sel ? ' sel' : ''}${ymd === today ? ' td' : ''}${we ? ' we' : ''}" data-go="${ymd}" title="${esc(d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }) + (h ? ': ' + fmtH(h) : ''))}"><span class="w">${esc(d.toLocaleDateString('en-US', { weekday: 'short' }))}</span><span class="n">${d.getDate()}</span><span class="h">${h == null ? '' : fmtH(h)}</span></button>`;
+const t = wks.exp[d.getDay()] || 0, pct = h == null ? 0 : t ? Math.min(h / t, 1) : (h > 0 ? 1 : 0);
+        const tip = d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }) + (h == null ? '' : t ? ': ' + (Math.round(h * 100) / 100) + ' of ' + t + ' h' : h ? ': ' + fmtH(h) : ': no hours expected');
+        const ring = `<svg viewBox="0 0 60 60" aria-hidden="true"><circle cx="30" cy="30" r="${RR}" fill="none" stroke="#d3d3d8" stroke-width="2.5"${t ? '' : ' stroke-dasharray="2 4"'}/>`
+          + (pct > 0 ? `<circle cx="30" cy="30" r="${RR}" fill="none" stroke="${t && h >= t ? '#2e9e5b' : '#1b93d1'}" stroke-width="3.5" stroke-linecap="round" stroke-dasharray="${(RC * pct).toFixed(1)} ${RC.toFixed(1)}" transform="rotate(-90 30 30)"/>` : '') + '</svg>';
+        return `<button type="button" class="dy${ymd === sel ? ' sel' : ''}${ymd === today ? ' td' : ''}${we ? ' we' : ''}" data-go="${ymd}" title="${esc(tip)}">${ring}<span class="in"><span class="w">${esc(d.toLocaleDateString('en-US', { weekday: 'short' }))}</span><span class="n">${d.getDate()}</span><span class="h">${h == null ? '' : fmtH(h)}</span></span></button>`;
       }).join('')
       + `<button type="button" class="nv" data-go="${dpYmd(dpAdd(cur, 7))}" title="Next week" aria-label="Next week">${arrow(1)}</button>`
       + (sel === today ? '' : `<button type="button" class="tdy" data-go="${today}">today</button>`)
-      + (rec ? `<span class="tot">Week total: ${esc(String(Math.round(rec.hours.reduce((a, b) => a + b, 0) * 100) / 100))} h</span>` : '');
+      + (rec ? `<span class="tot">Week: ${esc(String(Math.round(rec.hours.reduce((a, b) => a + b, 0) * 100) / 100))}${expWk ? ' of ' + esc(String(Math.round(expWk * 100) / 100)) : ''} h</span>` : '');
     if (el.nextElementSibling !== bar) bar.parentElement.insertBefore(el, bar);
   }
 
