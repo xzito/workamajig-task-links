@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.132.0';
+  const VERSION = '0.133.0';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -6613,6 +6613,109 @@
     } catch (e) {}
   }
 
+  // ---------- My Time (day view): the week's days as a strip ----------
+  // A row above the day / week tabs with the seven days of the week the page is on: click a day to go to it, arrows
+  // move a week, and each day shows the hours logged with the week's total at the end. Workamajig's own calendar
+  // button stays. A click drives that button (data-action="pickDay" opens the shared #datepicker, then the day cell is
+  // clicked, kept invisible meanwhile), so Workamajig changes the day itself, auto-save included. Hours come from ONE
+  // call, the one the week view makes: Framework.CommonObjects.Time.getData {UserKey, StartDate} returns the whole
+  // week whatever day is passed (top level: time[] with H0..H6 per row, dates.D0..D6, firstDayOfWeek; ~0.1 s). The
+  // strip follows Workamajig's timesheet week (Sunday first here). Read-only.
+  // Gated via weekStripOn() (sync rewrites it to ON('time.weekstrip')).
+  function weekStripOn() { return true; }
+  const WKS_TTL = 30 * 1000;
+  const wks = { data: new Map(), loading: false, busy: false, fdow: (() => { try { const v = +localStorage.getItem('uxa.wkFdow'); return v >= 0 && v <= 6 ? v : 0; } catch (e) { return 0; } })() };
+  function wksLoad(ymd) {
+    const uk = window.System && System.user && System.user.userKey;
+    if (wks.loading || !uk) return;
+    wks.loading = true;
+    call('Framework.CommonObjects.Time', 'getData', { UserKey: uk, StartDate: ymd + 'T00:00:00', DefaultProjects: 0, hideWeekend: 0, DefaultSystemLog: 0 }, true).then(j => {
+      const days = [0, 1, 2, 3, 4, 5, 6].map(i => String((j.dates || {})['D' + i] || '').slice(0, 10));
+      if (days.some(d => !/^\d{4}-\d\d-\d\d$/.test(d))) return;
+      const hours = days.map((d, i) => Math.round((j.time || []).reduce((a, r) => a + (+r['H' + i] || 0), 0) * 100) / 100);
+      const rec = { days, hours, at: Date.now() };
+      days.forEach(d => wks.data.set(d, rec));
+      if (j.firstDayOfWeek >= 0 && j.firstDayOfWeek <= 6 && j.firstDayOfWeek !== wks.fdow) { wks.fdow = j.firstDayOfWeek; try { localStorage.setItem('uxa.wkFdow', String(wks.fdow)); } catch (e) {} }
+    }).catch(() => {}).then(() => { wks.loading = false; weekStripTick(); });
+  }
+  async function wksGo(pg, ymd) {
+    if (wks.busy) return;
+    const pick = pg.querySelector(':scope > header button[data-action="pickDay"]');
+    if (!pick) return;
+    wks.busy = true;
+    document.documentElement.setAttribute('data-uxa-dpbusy', '1');
+    const wait = ms => new Promise(r => setTimeout(r, ms));
+    try {
+      let d = null;
+      for (let i = 0; i < 5 && !d; i++) {
+        pick.click(); await wait(180);
+        const x = document.getElementById('datepicker');
+        if (x && x.open && x.querySelector('td.dp.day[data-key]')) d = x;
+      }
+      if (!d) { toast('Could not open the calendar'); return; }
+      datePresetPick(d, ymd);
+      await wait(250);
+      const x = document.getElementById('datepicker');
+      if (x && x.open) pick.click();   // the day was not found: close it again
+    } catch (e) { toast('Could not change the day'); }
+    finally { wks.busy = false; document.documentElement.removeAttribute('data-uxa-dpbusy'); }
+  }
+  function weekStripTick() {
+    const pg = document.querySelector('page.open[data-aid="user.timeEntry.edit"]');
+    let el = document.querySelector('.uxa-wk');
+    const tabs = pg && pg.querySelector('page-body nav.tabs');
+    const dayTab = tabs && [...tabs.querySelectorAll('button')].find(b => /^day view$/i.test((b.textContent || '').trim()));
+    const bar = tabs && tabs.closest('menu');
+    const h2 = pg && pg.querySelector(':scope > header h2');
+    const m = h2 && /([A-Z][a-z]+)\s+(\d{1,2}),\s+(\d{4})/.exec(h2.textContent || '');
+    const cur = m ? new Date(m[1] + ' ' + m[2] + ', ' + m[3]) : null;
+    if (!weekStripOn() || !document.body.classList.contains('desktop') || !bar || !dayTab || !dayTab.classList.contains('active') || !cur || isNaN(cur)) { if (el) el.remove(); return; }
+    if (!document.getElementById('uxa-wk-style')) {
+      const st = document.createElement('style'); st.id = 'uxa-wk-style';
+      st.textContent = 'html[data-uxa-dpbusy] #datepicker{opacity:0 !important;pointer-events:none !important}html[data-uxa-dpbusy] #datepicker::backdrop{opacity:0 !important}'
+        + '.uxa-wk{flex:none;display:flex;align-items:center;gap:4px;padding:0 0 12px;font-family:LexendDeca,"Open Sans",Helvetica,Arial,sans-serif;color:#2f2f2f}'
+        + '.uxa-wk button{all:unset;box-sizing:border-box;cursor:pointer}'
+        + '.uxa-wk .dy{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;width:58px;height:48px;border:1px solid #c9c9cd;border-radius:10px;background:#fff}'
+        + '.uxa-wk .dy:hover{background:#f3f3f5;border-color:#8a8a8f}'
+        + '.uxa-wk .dy .w{font-size:10px;line-height:1;color:#77777c}.uxa-wk .dy .n{font-size:14px;line-height:1;font-weight:500}.uxa-wk .dy .h{font-size:10px;line-height:1;color:#8a8a8f}'
+        + '.uxa-wk .dy.we{background:#f4f4f6}.uxa-wk .dy.td .n{text-decoration:underline;text-underline-offset:3px}'
+        + '.uxa-wk .dy.sel,.uxa-wk .dy.sel:hover{background:#e3f1fb;border-color:#1b93d1}.uxa-wk .dy.sel .w,.uxa-wk .dy.sel .n,.uxa-wk .dy.sel .h{color:#0b5f96}'
+        + '.uxa-wk .nv{display:inline-flex;align-items:center;justify-content:center;width:26px;height:48px;border-radius:8px;color:#55555a}.uxa-wk .nv:hover{background:#f0f0f2}'
+        + '.uxa-wk .tdy{margin-left:8px;height:32px;padding:0 12px;border:1px solid #b4b4b8;border-radius:10px;background:#fff;font-size:10px;text-transform:lowercase}.uxa-wk .tdy:hover{background:#f3f3f5}'
+        + '.uxa-wk .tot{margin-left:14px;font-size:12px;color:#66666b}.uxa-wk[data-busy] .dy,.uxa-wk[data-busy] .nv,.uxa-wk[data-busy] .tdy{opacity:.55;pointer-events:none}';
+      (document.head || document.documentElement).appendChild(st);
+    }
+    const sel = dpYmd(cur), today = dpYmd(new Date());
+    const rec = wks.data.get(sel);
+    if ((!rec || Date.now() - rec.at > WKS_TTL) && !wks.loading && !document.hidden) wksLoad(sel);
+    const start = dpAdd(cur, -((cur.getDay() - wks.fdow + 7) % 7));
+    const days = rec ? rec.days : [0, 1, 2, 3, 4, 5, 6].map(i => dpYmd(dpAdd(start, i)));
+    const key = sel + '|' + today + '|' + (rec ? rec.at : 0) + '|' + days[0] + '|' + (wks.busy ? 1 : 0);
+    if (el && el.dataset.k === key && el.nextElementSibling === bar) return;
+    if (!el) {
+      el = document.createElement('div'); el.className = 'uxa-wk';
+      el.addEventListener('click', e => {
+        const b = e.target.closest('button[data-go]'); if (!b) return;
+        e.preventDefault(); e.stopPropagation();
+        const p = document.querySelector('page.open[data-aid="user.timeEntry.edit"]');
+        if (p && b.dataset.go !== el.dataset.sel) { el.setAttribute('data-busy', '1'); wksGo(p, b.dataset.go).then(() => { el.removeAttribute('data-busy'); weekStripTick(); }); }
+      });
+    }
+    el.dataset.k = key; el.dataset.sel = sel;
+    const fmtH = h => h ? String(Math.round(h * 100) / 100) + ' h' : '\u2013';
+    const arrow = d => '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="' + (d < 0 ? 'M10 3 5 8l5 5' : 'M6 3l5 5-5 5') + '"/></svg>';
+    el.innerHTML = `<button type="button" class="nv" data-go="${dpYmd(dpAdd(cur, -7))}" title="Previous week" aria-label="Previous week">${arrow(-1)}</button>`
+      + days.map((ymd, i) => {
+        const d = new Date(+ymd.slice(0, 4), +ymd.slice(5, 7) - 1, +ymd.slice(8, 10)), we = d.getDay() === 0 || d.getDay() === 6;
+        const h = rec ? rec.hours[i] : null;
+        return `<button type="button" class="dy${ymd === sel ? ' sel' : ''}${ymd === today ? ' td' : ''}${we ? ' we' : ''}" data-go="${ymd}" title="${esc(d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }) + (h ? ': ' + fmtH(h) : ''))}"><span class="w">${esc(d.toLocaleDateString('en-US', { weekday: 'short' }))}</span><span class="n">${d.getDate()}</span><span class="h">${h == null ? '' : fmtH(h)}</span></button>`;
+      }).join('')
+      + `<button type="button" class="nv" data-go="${dpYmd(dpAdd(cur, 7))}" title="Next week" aria-label="Next week">${arrow(1)}</button>`
+      + (sel === today ? '' : `<button type="button" class="tdy" data-go="${today}">today</button>`)
+      + (rec ? `<span class="tot">Week total: ${esc(String(Math.round(rec.hours.reduce((a, b) => a + b, 0) * 100) / 100))} h</span>` : '');
+    if (el.nextElementSibling !== bar) bar.parentElement.insertBefore(el, bar);
+  }
+
   // ---------- Needs attention: quick access from Workamajig's top bar ----------
   // A button left of the notifications bell, on every page, with the same number as the Today tab (your own). Clicking
   // it goes to Today and shows the list. Off Today the number comes from the last count this browser worked out (kept
@@ -7155,6 +7258,7 @@
     needsAttentionTick();
     naTopTick();
     datePresetTick();
+    weekStripTick();
     mailTaskTick();
     monthlyChipTick();
   }
