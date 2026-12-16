@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.135.0';
+  const VERSION = '0.136.0';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -6641,7 +6641,7 @@
       const days = [0, 1, 2, 3, 4, 5, 6].map(i => String((j.dates || {})['D' + i] || '').slice(0, 10));
       if (days.some(d => !/^\d{4}-\d\d-\d\d$/.test(d))) return;
       const hours = days.map((d, i) => Math.round((j.time || []).reduce((a, r) => a + (+r['H' + i] || 0), 0) * 100) / 100);
-      const ent = days.map((d, i) => (j.time || []).filter(r => +r['H' + i] > 0).map(r => ({ c: String(r.ClientName || '').trim() || 'No client', pn: String(r.ProjectNumber || ''), p: String(r.ProjectName || ''), t: [r.TaskID, r.TaskName].filter(Boolean).join(' - '), h: +r['H' + i] || 0, cm: String((r['H' + i + '_Props'] || {}).Comments || '') })));
+      const ent = days.map((d, i) => (j.time || []).filter(r => +r['H' + i] > 0).map(r => ({ c: String(r.ClientName || '').trim() || 'No client', pn: String(r.ProjectNumber || ''), p: String(r.ProjectName || ''), t: [r.TaskID, r.TaskName].filter(Boolean).join(' - '), h: +r['H' + i] || 0, cm: String((r['H' + i + '_Props'] || {}).Comments || ''), s: String(r.ServiceDescription || r.ServiceName || r.ServiceCode || '').trim() || 'No service' })));
       const rec = { days, hours, ent, at: Date.now() };
       days.forEach(d => wks.data.set(d, rec));
       if (j.firstDayOfWeek >= 0 && j.firstDayOfWeek <= 6 && j.firstDayOfWeek !== wks.fdow) { wks.fdow = j.firstDayOfWeek; try { localStorage.setItem('uxa.wkFdow', String(wks.fdow)); } catch (e) {} }
@@ -6776,7 +6776,7 @@ const t = wks.exp[d.getDay()] || 0, pct = h == null ? 0 : t ? Math.min(h / t, 1)
   function timeBlocksOn() { return true; }
   const TB_PX = 34;                                // height of one hour
   const TB_COL = ['#f6c26b', '#8fd3b6', '#a9b8f5', '#f2a3a3', '#b9dff5', '#d7b8f0', '#f5d98a', '#a8e0d8', '#f7b89a', '#c6dc9a', '#e9b3d2', '#b8c4d0'];
-  const tb = { on: false, pick: '', grp: (() => { try { const v = localStorage.getItem('uxa.tbGrp'); return v === 'project' || v === 'entry' ? v : 'client'; } catch (e) { return 'client'; } })() };
+  const tb = { on: false, pick: '', grp: (() => { try { const v = localStorage.getItem('uxa.tbGrp'); return v === 'project' || v === 'entry' || v === 'service' ? v : 'client'; } catch (e) { return 'client'; } })() };
   // A colour per client: its own (from its name, so it stays the same week to week) unless another client in view
   // already has it, then the next free one, taken in name order.
   function tbColors(names) {
@@ -6866,14 +6866,16 @@ const t = wks.exp[d.getDay()] || 0, pct = h == null ? 0 : t ? Math.min(h / t, 1)
     }
     el.dataset.k = key;
     if (el.previousElementSibling !== bar) bar.insertAdjacentElement('afterend', el);
-    if (!rec || !rec.ent) { el.innerHTML = '<div class="msg">Loading the week…</div>'; return; }
+    if (!rec || !rec.ent || (rec.ent.some(d => d.length) && !rec.ent.some(d => d.some(e => e.s)))) { el.innerHTML = '<div class="msg">Loading the week…</div>'; return; }
     const r2 = x => String(Math.round(x * 100) / 100);
-    const cmap = tbColors([].concat(...rec.ent).map(e => e.c)), tbColor = c => cmap.get(c) || TB_COL[0];
+    // "Service" looks at the kind of work, so there the colour and the side's split go by service; otherwise by client.
+    const kOf = e => tb.grp === 'service' ? (e.s || 'No service') : e.c;
+    const cmap = tbColors([].concat(...rec.ent).map(kOf)), tbColor = c => cmap.get(c) || TB_COL[0];
     const dOf = ymd => new Date(+ymd.slice(0, 4), +ymd.slice(5, 7) - 1, +ymd.slice(8, 10));
     const group = list => {
-      if (tb.grp === 'entry') return list.map(e => ({ c: e.c, a: [e.pn, e.t].filter(Boolean).join(' ') || e.c, b: e.cm, h: e.h }));
+      if (tb.grp === 'entry') return list.map(e => ({ c: kOf(e), a: [e.pn, e.t].filter(Boolean).join(' ') || e.c, b: e.cm, h: e.h }));
       const m = new Map();
-      for (const e of list) { const k = tb.grp === 'client' ? e.c : e.c + '|' + e.pn; const o = m.get(k) || { c: e.c, a: tb.grp === 'client' ? e.c : [e.pn, e.p].filter(Boolean).join(' ') || e.c, h: 0, n: 0 }; o.h += e.h; o.n++; m.set(k, o); }
+      for (const e of list) { const pj = tb.grp === 'project', k = pj ? e.c + '|' + e.pn : kOf(e); const o = m.get(k) || { c: kOf(e), a: pj ? [e.pn, e.p].filter(Boolean).join(' ') || e.c : kOf(e), h: 0, n: 0 }; o.h += e.h; o.n++; m.set(k, o); }
       return [...m.values()].sort((x, y) => y.h - x.h).map(o => { o.b = o.n + (o.n > 1 ? ' entries' : ' entry'); return o; });
     };
     const blk = o => `<div class="b" style="background:${tbColor(o.c)};height:${Math.max(Math.round(o.h * TB_PX) - 2, 18)}px" title="${esc(o.a + ': ' + r2(o.h) + ' h' + (o.b ? ' · ' + o.b : ''))}"><b>${esc(o.a)} · ${r2(o.h)} h</b>${o.h * TB_PX >= 34 && o.b ? `<span>${esc(o.b)}</span>` : ''}</div>`;
@@ -6889,16 +6891,16 @@ const t = wks.exp[d.getDay()] || 0, pct = h == null ? 0 : t ? Math.min(h / t, 1)
     const sum = list.reduce((a, e) => a + e.h, 0);
     const shown = di >= 0 ? rec.hours[di] : rec.hours.reduce((x, y) => x + y, 0);   // the strip's figures (days rounded first)
     const expH = di >= 0 ? (wks.exp[dOf(day).getDay()] || 0) : rec.days.reduce((a, ymd) => a + (wks.exp[dOf(ymd).getDay()] || 0), 0);
-    const byC = new Map(); for (const e of list) byC.set(e.c, (byC.get(e.c) || 0) + e.h);
+    const byC = new Map(); for (const e of list) byC.set(kOf(e), (byC.get(kOf(e)) || 0) + e.h);
     const cl = [...byC.entries()].sort((x, y) => y[1] - x[1]);
     const full = Math.max(sum, expH) || 1;
     const title = di >= 0 ? dOf(day).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }) : 'Week of ' + dOf(rec.days[0]).toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
     const side = `<h4>${esc(title)}</h4><div class="sub">${r2(shown)}${expH ? ' of ' + r2(expH) : ''} h</div>`
       + `<div class="bar">${cl.map(([c, h]) => `<div style="background:${tbColor(c)};width:${(h / full * 100).toFixed(2)}%" title="${esc(c + ': ' + r2(h) + ' h')}"></div>`).join('')}</div>`
       + (cl.length ? cl.map(([c, h]) => `<div class="row"><span><i class="dot" style="background:${tbColor(c)}"></i>${esc(c)}</span><span>${r2(h)} h · ${Math.round(h / sum * 100)}%</span></div>`).join('') : '<div class="msg">No time logged</div>')
-      + (di >= 0 && list.length ? '<div class="cap">Entries</div>' + list.map(e => `<div class="en"><div class="a"><span><i class="dot" style="background:${tbColor(e.c)}"></i>${esc([e.pn, e.t].filter(Boolean).join(' ') || e.c)}</span><span>${r2(e.h)} h</span></div>${e.cm ? `<div class="c">${esc(e.cm)}</div>` : ''}</div>`).join('') : '')
+      + (di >= 0 && list.length ? '<div class="cap">Entries</div>' + list.map(e => `<div class="en"><div class="a"><span><i class="dot" style="background:${tbColor(kOf(e))}"></i>${esc([e.pn, e.t].filter(Boolean).join(' ') || e.c)}</span><span>${r2(e.h)} h</span></div>${e.cm ? `<div class="c">${esc(e.cm)}</div>` : ''}</div>`).join('') : '')
       + (cc.week ? (di >= 0 ? '<button type="button" class="lk" data-act="week">Show the whole week</button>' : '') : '<button type="button" class="lk" data-act="table">Open this day in day view</button>');
-    const seg = [['client', 'Client'], ['project', 'Project'], ['entry', 'Entry']].map(([k, l]) => `<button type="button" data-grp="${k}"${tb.grp === k ? ' class="on"' : ''}>${l}</button>`).join('');
+    const seg = [['client', 'Client'], ['project', 'Project'], ['service', 'Service'], ['entry', 'Entry']].map(([k, l]) => `<button type="button" data-grp="${k}"${tb.grp === k ? ' class="on"' : ''}>${l}</button>`).join('');
     el.innerHTML = `<div class="main"><div class="opts"><span>Blocks by</span><span class="seg">${seg}</span></div><div class="grid">${cols}</div></div><div class="side">${side}</div>`;
   }
 
