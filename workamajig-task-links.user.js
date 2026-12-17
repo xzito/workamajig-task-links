@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.136.0';
+  const VERSION = '0.137.0';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -6805,11 +6805,19 @@ const t = wks.exp[d.getDay()] || 0, pct = h == null ? 0 : t ? Math.min(h / t, 1)
     if (!timeBlocksOn() || !document.body.classList.contains('desktop') || !tabs || !stack) {
       if (btn) btn.remove(); if (el) el.remove();
       document.querySelectorAll('[data-uxa-tb]').forEach(x => x.removeAttribute('data-uxa-tb'));
+      document.querySelectorAll('[data-uxa-tbi]').forEach(x => x.removeAttribute('data-uxa-tbi'));
       return;
     }
     if (!document.getElementById('uxa-tb-style')) {
       const st = document.createElement('style'); st.id = 'uxa-tb-style';
+      // Tab icons are drawn with CSS masks only, so Workamajig's own tab buttons are not changed.
+      const ic = d => 'url("data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + d + '</svg>') + '")';
+      const icDay = ic('<path d="M9 6h11M9 12h11M9 18h11M5 6v.01M5 12v.01M5 18v.01"/>');
+      const icWeek = ic('<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9.5 4v16M14.5 4v16"/>');
+      const icBlk = ic('<rect x="4" y="4" width="4" height="16" rx="1"/><rect x="10" y="4" width="4" height="9" rx="1"/><rect x="16" y="4" width="4" height="13" rx="1"/>');
       st.textContent = 'section[data-uxa-tb] > cmviewstack{display:none !important}'
+        + 'nav.tabs[data-uxa-tbi] > button[data-target="dayView"]::before,nav.tabs[data-uxa-tbi] > button[data-target="weekView"]::before,nav.tabs[data-uxa-tbi] > button.uxa-tb-tab::before{content:"";display:inline-block;width:15px;height:15px;margin-right:7px;vertical-align:-2px;background:currentColor;-webkit-mask:var(--uxa-i) center/contain no-repeat;mask:var(--uxa-i) center/contain no-repeat}'
+        + 'nav.tabs[data-uxa-tbi] > button[data-target="dayView"]{--uxa-i:' + icDay + '}nav.tabs[data-uxa-tbi] > button[data-target="weekView"]{--uxa-i:' + icWeek + '}nav.tabs[data-uxa-tbi] > button.uxa-tb-tab{--uxa-i:' + icBlk + '}'
         + 'section[data-uxa-tb] nav.tabs button.active:not(.uxa-tb-tab){border-bottom-color:transparent !important}'
         + 'nav.tabs button.uxa-tb-tab.uxa-on{border:none !important;border-bottom:2px solid rgb(34,193,206) !important}'
         + '.uxa-tb{flex:1 1 0;min-height:0;overflow:auto;display:flex;align-items:flex-start;gap:28px;font-family:LexendDeca,"Open Sans",Helvetica,Arial,sans-serif;color:#2f2f2f;font-size:12px}'
@@ -6840,6 +6848,7 @@ const t = wks.exp[d.getDay()] || 0, pct = h == null ? 0 : t ? Math.min(h / t, 1)
       tabs.appendChild(btn);
       if (!tabs.uxaTb) { tabs.uxaTb = true; tabs.addEventListener('click', e => { const b = e.target.closest('button'); if (b && !b.classList.contains('uxa-tb-tab') && tb.on) tbSet(false); }, true); }
     }
+    if (!tabs.hasAttribute('data-uxa-tbi')) tabs.setAttribute('data-uxa-tbi', '');
     btn.classList.toggle('uxa-on', tb.on);
     if (sec.hasAttribute('data-uxa-tb') !== tb.on) sec.toggleAttribute('data-uxa-tb', tb.on);
     if (!tb.on) { if (el) el.remove(); return; }
