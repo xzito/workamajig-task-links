@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.138.0';
+  const VERSION = '0.139.0';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -4537,7 +4537,11 @@
     if (!expandAllOn() || (typeof board !== 'undefined' && board && board.on)) { if (old) old.remove(); return; }
     // Require a VISIBLE group header. On Today the list grid stays in the DOM (hidden) behind the card/board layouts, so
     // a plain querySelector would wrongly show the toggle there; only the list layout actually has visible headers.
-    const sh = [...document.querySelectorAll('grid-row.summaryHeader')].find(x => x.getBoundingClientRect().width > 0);
+    // With pages stacked (a schedule opened over the Projects list or a project page), the page underneath keeps its
+    // own visible group headers. Taking the first one in the document picked that covered page, and the button was then
+    // hidden as "covered". Use the topmost page that is one of ours (pages are in stacking order in the DOM).
+    const shAll = [...document.querySelectorAll('grid-row.summaryHeader')].filter(x => x.getBoundingClientRect().width > 0);
+    const sh = shAll.filter(x => { const p = x.closest('page'); return p && XALL_AIDS.indexOf(p.dataset.aid) >= 0; }).pop() || shAll[0];
     if (!sh) { if (old) old.remove(); return; }
     // Where to float the toggle. Most grouped-list pages have a header "…" menu button to sit beside; the project
     // Schedule does NOT (its only "…" is up in the title chrome, which threw the button to the top of the page). On the
