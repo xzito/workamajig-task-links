@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.137.0';
+  const VERSION = '0.138.0';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -6626,8 +6626,7 @@
   // ~0.1 s, read once an hour). Those fields are often a token value (0.25 at Xzito) or unset, so: a value of 1 or
   // more is used as is; a smaller value above 0 means "works that day" and counts as WKS_DAY hours; 0 next to other
   // days that are set means no hours expected; nothing set at all (or the row unreadable) means WKS_DAY on Mon-Fri.
-  // The day length is the viewer's own Scheduling "Max hours" (initRM session.trafficRM.MaxHours), the figure
-  // Workamajig's Scheduling tiles use for over / available; WKS_DAY only when that is not set.
+  // The day length is a fixed WKS_DAY (8 h, 40 h week). Until v0.138.0 it was the viewer's Scheduling "Max hours".
   // Gated via weekStripOn() (sync rewrites it to ON('time.weekstrip')).
   function weekStripOn() { return true; }
   const WKS_TTL = 30 * 1000, WKS_DAY = 8, WKS_EXP_TTL = 60 * 60 * 1000;
@@ -6651,12 +6650,8 @@
     const uk = window.System && System.user && System.user.userKey;
     if (wks.expBusy || !uk) return;
     wks.expBusy = true;
-    Promise.all([
-      call('Modules.Project.Traffic', 'loadRMStaff', {}).catch(() => ({})),
-      call('Modules.Project.Traffic', 'initRM', {}).catch(() => ({}))
-    ]).then(([d, i]) => {
-      let day = WKS_DAY;
-      try { let t = (((i || {}).init || {}).session || {}).trafficRM; if (typeof t === 'string') t = JSON.parse(t); if (t && +t.MaxHours > 0) day = +t.MaxHours; } catch (e) {}
+    call('Modules.Project.Traffic', 'loadRMStaff', {}).catch(() => ({})).then(d => {
+      const day = WKS_DAY;
       const me = ((d || {}).table || []).find(u => u && u.UserKey === uk);
       const v = me ? WKS_HF.map(k => +me[k] || 0) : [];
       wks.exp = v.some(x => x > 0) ? v.map(x => x >= 1 ? x : x > 0 ? day : 0) : [0, day, day, day, day, day, 0];
