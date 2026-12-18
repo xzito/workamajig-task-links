@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.139.0';
+  const VERSION = '0.140.0';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -6750,10 +6750,13 @@
       + days.map((ymd, i) => {
         const d = new Date(+ymd.slice(0, 4), +ymd.slice(5, 7) - 1, +ymd.slice(8, 10)), we = d.getDay() === 0 || d.getDay() === 6;
         const h = rec ? rec.hours[i] : null;
-const t = wks.exp[d.getDay()] || 0, pct = h == null ? 0 : t ? Math.min(h / t, 1) : (h > 0 ? 1 : 0);
-        const tip = d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }) + (h == null ? '' : t ? ': ' + (Math.round(h * 100) / 100) + ' of ' + t + ' h' : h ? ': ' + fmtH(h) : ': no hours expected');
+        const t = wks.exp[d.getDay()] || 0, pct = h == null ? 0 : t ? Math.min(h / t, 1) : (h > 0 ? 1 : 0);
+        // Hours past the expected day are drawn again from the top in a darker green: 9 of 8 h is a full ring with an eighth darker.
+        const over = t && h != null && h > t ? Math.min((h - t) / t, 1) : 0;
+        const tip = d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }) + (h == null ? '' : t ? ': ' + (Math.round(h * 100) / 100) + ' of ' + t + ' h' + (over ? ' (' + (Math.round((h - t) * 100) / 100) + ' h over)' : '') : h ? ': ' + fmtH(h) : ': no hours expected');
         const ring = `<svg viewBox="0 0 60 60" aria-hidden="true"><circle cx="30" cy="30" r="${RR}" fill="none" stroke="#d3d3d8" stroke-width="2.5"${t ? '' : ' stroke-dasharray="2 4"'}/>`
-          + (pct > 0 ? `<circle cx="30" cy="30" r="${RR}" fill="none" stroke="${t && h >= t ? '#2e9e5b' : '#1b93d1'}" stroke-width="3.5" stroke-linecap="round" stroke-dasharray="${(RC * pct).toFixed(1)} ${RC.toFixed(1)}" transform="rotate(-90 30 30)"/>` : '') + '</svg>';
+          + (pct > 0 ? `<circle cx="30" cy="30" r="${RR}" fill="none" stroke="${t && h >= t ? '#2e9e5b' : '#1b93d1'}" stroke-width="3.5" stroke-linecap="round" stroke-dasharray="${(RC * pct).toFixed(1)} ${RC.toFixed(1)}" transform="rotate(-90 30 30)"/>` : '')
+          + (over > 0 ? `<circle cx="30" cy="30" r="${RR}" fill="none" stroke="#14653a" stroke-width="3.5" stroke-linecap="round" stroke-dasharray="${(RC * over).toFixed(1)} ${RC.toFixed(1)}" transform="rotate(-90 30 30)"/>` : '') + '</svg>';
         return `<button type="button" class="dy${ymd === sel ? ' sel' : ''}${ymd === today ? ' td' : ''}${we ? ' we' : ''}" data-go="${ymd}" title="${esc(tip)}">${ring}<span class="in"><span class="w">${esc(d.toLocaleDateString('en-US', { weekday: 'short' }))}</span><span class="n">${d.getDate()}</span><span class="h">${h == null ? '' : fmtH(h)}</span></span></button>`;
       }).join('')
       + `<button type="button" class="nv" data-dir="1" data-go="${dpYmd(dpAdd(cur, 7))}" title="Next week" aria-label="Next week">${arrow(1)}</button>`
@@ -6975,6 +6978,137 @@ const t = wks.exp[d.getDay()] || 0, pct = h == null ? 0 : t ? Math.min(h / t, 1)
       if (stale && (!na.rows || Date.now() - na.at > NA_TOP_TTL)) { naLoad(); return; }
     }
     if (!na.rows) naTopPaint(undefined);
+  }
+
+  // ---------- Go to project: a project picker in Workamajig's top bar ----------
+  // A labelled button left of the Needs attention flag (or the bell), on every page. It opens a searchable list of the
+  // projects Workamajig's own Projects list returns for this login with no status picked, which is the company's
+  // active status ("Active In Progress" at Xzito), so the picker never shows a project the Projects list would hide.
+  // A row opens the project dashboard; its "Schedule" link opens the schedule. Recent projects (picked here, or seen
+  // open in this browser) come first. Option/Alt+P opens it. Only the new header (header.desktop2) is supported.
+  // Gated via gotoProjectOn() (sync rewrites it to ON('nav.gotoproject')).
+  function gotoProjectOn() { return true; }
+  const GP_LS = 'uxa.gpRecent', GP_TTL = 10 * 60 * 1000, GP_MAX = 60;
+  const gp = { rows: null, at: 0, busy: false, err: '', q: '', k: 0, shown: [], keyOn: false };
+  function gpRecent() { try { const a = JSON.parse(localStorage.getItem(GP_LS) || '[]'); return Array.isArray(a) ? a.map(String).slice(0, 6) : []; } catch (e) { return []; } }
+  function gpTouch(key) {
+    key = String(key || ''); if (!/^\d+$/.test(key)) return;
+    const a = gpRecent(); if (a[0] === key) return;
+    try { localStorage.setItem(GP_LS, JSON.stringify([key].concat(a.filter(x => x !== key)).slice(0, 6))); } catch (e) {}
+  }
+  function gpLoad() {
+    if (gp.busy) return;
+    gp.busy = true; gp.err = '';
+    call('Modules.Projects.Production', 'getProjects', { Filter: MB_FILTER, columns: 'productionDashProjectFullName|Project', isPlanningProject: false }, true).then(g => {
+      if (g.errors && g.errors.length) throw new Error('x');
+      gp.rows = ((g.data && g.data.projects) || []).filter(p => p && p.ProjectKey && String(p.ClosedProject || '').toUpperCase() !== 'YES').map(p => {
+        const n = String(p.ProjectNumber || '').trim(), nm = String(p.ProjectName || '').trim(), c = String(p.ClientName || p.CompanyName || '').trim();
+        return { k: String(p.ProjectKey), n, nm, c, s: (n + ' ' + nm + ' ' + c + ' ' + String(p.CustomerFullName || '')).toLowerCase() };
+      }).sort((x, y) => x.n.localeCompare(y.n));
+      gp.at = Date.now();
+    }).catch(() => { gp.err = 'Workamajig could not load the projects. Try again.'; }).then(() => { gp.busy = false; gpRender(); });
+  }
+  function gpClose() { const p = document.getElementById('uxa-gp'); if (p) p.remove(); const b = document.querySelector('.uxa-gp-top'); if (b) b.setAttribute('aria-expanded', 'false'); }
+  function gpOpen() {
+    const b = document.querySelector('.uxa-gp-top'); if (!b) return;
+    if (document.getElementById('uxa-gp')) { gpClose(); return; }
+    const p = document.createElement('div'); p.id = 'uxa-gp';
+    p.innerHTML = '<input type="text" class="q" placeholder="Project number, name or client" aria-label="Search projects" autocomplete="off" spellcheck="false"><div class="ls"></div><div class="ft"><span>↑ ↓ to move · Enter to open · Esc to close</span><span class="ct"></span></div>';
+    document.body.appendChild(p);
+    const r = b.getBoundingClientRect();
+    p.style.top = (r.bottom + 8) + 'px';
+    p.style.right = Math.max(8, window.innerWidth - r.right) + 'px';
+    b.setAttribute('aria-expanded', 'true');
+    gp.q = ''; gp.k = 0;
+    const q = p.querySelector('.q');
+    q.addEventListener('input', () => { gp.q = q.value; gp.k = 0; gpRender(); });
+    q.addEventListener('keydown', e => {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); gp.k = Math.max(0, Math.min(gp.shown.length - 1, gp.k + (e.key === 'ArrowDown' ? 1 : -1))); gpRender(); const x = p.querySelector('.r.k'); if (x && x.scrollIntoView) x.scrollIntoView({ block: 'nearest' }); }
+      else if (e.key === 'Enter') { e.preventDefault(); const x = gp.shown[gp.k]; if (x) gpGo(x.k, e.shiftKey); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); gpClose(); b.focus(); }
+    });
+    p.addEventListener('click', e => {
+      const a = e.target.closest('a[data-k]'); if (!a) return;
+      gpTouch(a.dataset.k);
+      if (!plainClick(e)) { gpClose(); return; } // Cmd/Ctrl/Shift click: let the browser open the link in a new tab
+      e.preventDefault(); gpGo(a.dataset.k, a.classList.contains('sc'));
+    });
+    if (!gp.rows || Date.now() - gp.at > GP_TTL) gpLoad();
+    gpRender();
+    q.focus();
+  }
+  function gpGo(key, schedule) {
+    gpTouch(key); gpClose();
+    openApp(schedule ? 'projects.schedule.edit2' : 'dashboards.project.dash', Number(key));
+  }
+  function gpRender() {
+    const p = document.getElementById('uxa-gp'); if (!p) return;
+    const ls = p.querySelector('.ls'), ct = p.querySelector('.ct');
+    if (!gp.rows) { ls.innerHTML = '<div class="msg">' + esc(gp.err || 'Loading projects…') + '</div>'; ct.textContent = ''; gp.shown = []; return; }
+    const words = gp.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const row = (x, i) => `<div class="r${i === gp.k ? ' k' : ''}"><a class="pj" data-k="${esc(x.k)}" href="${esc(BASE + '?aid=dashboards.project.dash&k=' + x.k)}"><span class="n"><b>${esc(x.n)}</b> ${esc(x.nm)}</span><span class="c">${esc(x.c)}</span></a><a class="sc" data-k="${esc(x.k)}" href="${esc(BASE + '?aid=projects.schedule.edit2&k=' + x.k)}" title="Open the schedule">Schedule</a></div>`;
+    let html = '';
+    if (!words.length) {
+      const by = new Map(gp.rows.map(x => [x.k, x])), rec = gpRecent().map(k => by.get(k)).filter(Boolean), rs = new Set(rec.map(x => x.k));
+      const rest = gp.rows.filter(x => !rs.has(x.k));
+      gp.shown = rec.concat(rest).slice(0, GP_MAX);
+      const nr = Math.min(rec.length, gp.shown.length);
+      if (nr) html += '<div class="cap">Recent</div>' + gp.shown.slice(0, nr).map((x, i) => row(x, i)).join('');
+      html += '<div class="cap">Active projects</div>' + gp.shown.slice(nr).map((x, i) => row(x, nr + i)).join('');
+    } else {
+      const hit = gp.rows.filter(x => words.every(w => x.s.indexOf(w) >= 0));
+      // A match in the project number comes before a match only in the name or client.
+      const inNum = x => words.every(w => x.n.toLowerCase().indexOf(w) >= 0) ? 0 : 1;
+      gp.shown = hit.map((x, i) => ({ x, i })).sort((a, b) => inNum(a.x) - inNum(b.x) || a.i - b.i).map(o => o.x).slice(0, GP_MAX);
+      html = gp.shown.length ? gp.shown.map((x, i) => row(x, i)).join('') : '<div class="msg">No active project matches. Projects in other statuses are not listed.</div>';
+    }
+    if (gp.k >= gp.shown.length) gp.k = Math.max(0, gp.shown.length - 1);
+    ls.innerHTML = html;
+    const total = words.length ? gp.rows.filter(x => words.every(w => x.s.indexOf(w) >= 0)).length : gp.rows.length;
+    ct.textContent = gp.shown.length < total ? gp.shown.length + ' of ' + total + ' shown, type to narrow' : total + (total === 1 ? ' project' : ' projects');
+  }
+  function gpKey(e) {
+    if (!e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || e.code !== 'KeyP' || !gotoProjectOn() || !document.querySelector('.uxa-gp-top')) return;
+    e.preventDefault(); e.stopPropagation(); gpOpen();
+  }
+  function gotoProjectTick() {
+    const bell = document.querySelector('header.desktop2 button.notification');
+    let b = document.querySelector('.uxa-gp-top');
+    if (!bell || !gotoProjectOn()) { if (b) b.remove(); gpClose(); return; }
+    if (!document.getElementById('uxa-gp-style')) {
+      const st = document.createElement('style'); st.id = 'uxa-gp-style';
+      st.textContent = 'button.uxa-gp-top{all:unset;box-sizing:border-box;cursor:pointer;display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 11px;margin-right:6px;border:1px solid rgba(255,255,255,.28);border-radius:8px;color:#fff;font:400 12px/1 LexendDeca,"Open Sans",Helvetica,Arial,sans-serif;white-space:nowrap}'
+        + 'button.uxa-gp-top:hover,button.uxa-gp-top[aria-expanded="true"]{background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.5)}button.uxa-gp-top:focus-visible{outline:2px solid #22c1ce;outline-offset:2px}button.uxa-gp-top svg{width:17px;height:17px;display:block;flex:none}'
+        + '@media (max-width:1100px){button.uxa-gp-top span{display:none}}'
+        + '#uxa-gp{position:fixed;z-index:99990;box-sizing:border-box;width:440px;max-width:calc(100vw - 16px);background:#fff;border:1px solid #c9c9cd;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.18);padding:10px;font-family:LexendDeca,"Open Sans",Helvetica,Arial,sans-serif;color:#2f2f2f;font-size:12px}'
+        + '#uxa-gp .q{box-sizing:border-box;width:100%;height:36px;padding:0 11px;border:1px solid #c9c9cd;border-radius:8px;font:inherit;font-size:13px;color:#2f2f2f;background:#fff;outline:none}#uxa-gp .q:focus{border-color:#1b93d1;box-shadow:0 0 0 3px rgba(27,147,209,.18)}'
+        + '#uxa-gp .ls{max-height:min(56vh,460px);overflow:auto;margin-top:6px}#uxa-gp .cap{margin:8px 6px 3px;font-size:10px;text-transform:uppercase;letter-spacing:.04em;color:#77777c}'
+        + '#uxa-gp .r{display:flex;align-items:center;gap:8px;border-radius:8px;padding:0 8px}#uxa-gp .r:hover,#uxa-gp .r.k{background:#f0f0f2}'
+        + '#uxa-gp a{text-decoration:none}#uxa-gp .pj{flex:1 1 0;min-width:0;display:block;padding:6px 0;color:#2f2f2f}#uxa-gp .pj .n,#uxa-gp .pj .c{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#uxa-gp .pj .n{font-size:12.5px}#uxa-gp .pj .n b{font-weight:600}#uxa-gp .pj .c{font-size:11px;color:#77777c;margin-top:2px}'
+        + '#uxa-gp .sc{flex:none;font-size:11px;color:#0b78b8;padding:4px 6px;border-radius:6px;visibility:hidden}#uxa-gp .r:hover .sc,#uxa-gp .r.k .sc{visibility:visible}#uxa-gp .sc:hover{background:#dcebf5}'
+        + '#uxa-gp .msg{padding:18px 8px;color:#77777c}#uxa-gp .ft{display:flex;justify-content:space-between;gap:10px;margin:8px 6px 0;font-size:10px;color:#8a8a8f}';
+      (document.head || document.documentElement).appendChild(st);
+    }
+    const anchor = document.querySelector('header.desktop2 .uxa-na-top') || bell;
+    if (!b || b.nextElementSibling !== anchor) {
+      if (b) b.remove();
+      b = document.createElement('button'); b.type = 'button'; b.className = 'hideGuest hideClientVendor uxa-gp-top';
+      b.title = 'Go to project (Option/Alt+P)'; b.setAttribute('aria-haspopup', 'dialog'); b.setAttribute('aria-expanded', document.getElementById('uxa-gp') ? 'true' : 'false');
+      b.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h4l3 3h7a2 2 0 0 1 2 2v3"/><path d="M15 18h6"/><path d="M18 15l3 3-3 3"/></svg><span>Go to project</span>';
+      b.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); gpOpen(); });
+      anchor.before(b);
+    }
+    if (!gp.keyOn) {
+      gp.keyOn = true;
+      document.addEventListener('keydown', gpKey, true);
+      document.addEventListener('mousedown', e => { const p = document.getElementById('uxa-gp'); if (p && !p.contains(e.target) && !(e.target.closest && e.target.closest('.uxa-gp-top'))) gpClose(); }, true);
+    }
+    // Remember projects opened any other way, so "Recent" matches what was actually worked on in this browser.
+    const top = [...document.querySelectorAll('#pageContainer > page.open')].pop();
+    if (top && /^(dashboards\.project\.dash|projects\.schedule\.edit2)$/.test(top.dataset.aid || '')) {
+      const m = /[?&]k=(\d+)/.exec(location.search), a = /[?&]aid=([\w.]+)/.exec(location.search);
+      if (m && a && a[1] === top.dataset.aid) gpTouch(m[1]);
+    }
   }
 
   // ---------- Needs attention: fix a label right in the list ----------
@@ -7458,6 +7592,7 @@ const t = wks.exp[d.getDay()] || 0, pct = h == null ? 0 : t ? Math.min(h / t, 1)
     timeBlocksTick();
     mailTaskTick();
     monthlyChipTick();
+    gotoProjectTick();
   }
   function start() {
     if (window.__uxaT) return; // another instance is already handling this page; don't double-run
