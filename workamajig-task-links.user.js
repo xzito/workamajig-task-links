@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.141.0';
+  const VERSION = '0.142.0';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -7112,20 +7112,21 @@
   }
 
   // ---------- My Time: "Start new timer" above the timer list ----------
-  // A button pinned above My Time's timer list. It opens a picker: choose a project (the same list and search as Go
-  // to project, recent first), then one of its open tasks (yours first) or "project only". "Blank timer" starts one
-  // with nothing set, as Workamajig's own does. The timer is created by Workamajig's own TimesheetTimer.newTimer, so
+  // A split button pinned above My Time's timer list. The main part starts a blank timer in one click (Workamajig's
+  // own route is two: the + menu, then Start a Timer). The arrow part opens a picker: choose a project (the same list
+  // and search as Go to project, recent first), then one of its open tasks (yours first) or "project only". The
+  // timer is created by Workamajig's own TimesheetTimer.newTimer, so
   // it appears in the list exactly like a native one. Only budget tasks that are not summary rows and not complete
   // are offered, the same rule as "Start timer" on the board. Gated via newTimerOn() (sync -> ON('time.newtimer')).
   function newTimerOn() { return true; }
   const nt = { step: 'p', q: '', k: 0, shown: [], pj: null, tasks: null, err: '', bound: false, seq: 0 };
-  function ntClose() { const p = document.getElementById('uxa-nt'); if (p) p.remove(); document.querySelectorAll('.uxa-nt-btn').forEach(b => b.setAttribute('aria-expanded', 'false')); }
+  function ntClose() { const p = document.getElementById('uxa-nt'); if (p) p.remove(); document.querySelectorAll('.uxa-nt-btn .pk').forEach(b => b.setAttribute('aria-expanded', 'false')); }
   function ntOpen(b) {
     if (document.getElementById('uxa-nt')) { ntClose(); return; }
     const p = document.createElement('div'); p.id = 'uxa-nt';
     p.innerHTML = '<div class="hd"></div><input type="text" class="q" aria-label="Search" autocomplete="off" spellcheck="false"><div class="ls"></div><div class="ft"><span>↑ ↓ to move · Enter to pick · Esc to close</span><span class="ct"></span></div>';
     document.body.appendChild(p);
-    const r = b.getBoundingClientRect();
+    const r = (b.closest('.uxa-nt-btn') || b).getBoundingClientRect();
     p.style.top = Math.min(r.bottom + 6, window.innerHeight - 220) + 'px';
     p.style.right = Math.max(8, window.innerWidth - r.right) + 'px';
     b.setAttribute('aria-expanded', 'true');
@@ -7156,7 +7157,6 @@
     catch (e) { toast('Could not start the timer: ' + (e && e.message || e)); }
   }
   function ntPick(x) {
-    if (x.kind === 'blank') { ntStart({}, ''); return; }
     if (x.kind === 'proj') {
       nt.step = 't'; nt.pj = x.x; nt.q = ''; nt.k = 0; nt.tasks = null; nt.err = '';
       const q = document.querySelector('#uxa-nt .q'); if (q) { q.value = ''; q.focus(); }
@@ -7186,7 +7186,6 @@
       hd.innerHTML = '<span class="tt">Start a timer on…</span>';
       q.placeholder = 'Project number, name or client';
       const prow = x => add({ kind: 'proj', x }, `<span class="n"><b>${esc(x.n)}</b> ${esc(x.nm)}</span><span class="c">${esc(x.c)}</span>`);
-      if (!words.length) add({ kind: 'blank' }, '<span class="n">Blank timer</span><span class="c">No project yet. Set it later from the timer.</span>', 'alt');
       if (!gp.rows) { html += '<div class="msg">' + esc(gp.err || 'Loading projects…') + '</div>'; ct.textContent = ''; }
       else if (!words.length) {
         const by = new Map(gp.rows.map(x => [x.k, x])), rec = gpRecent().map(k => by.get(k)).filter(Boolean), rs = new Set(rec.map(x => x.k));
@@ -7227,8 +7226,10 @@
     if (!on || !lists.length) { if (!on || !document.querySelector('.uxa-nt-btn')) ntClose(); return; }
     if (!document.getElementById('uxa-nt-style')) {
       const st = document.createElement('style'); st.id = 'uxa-nt-style';
-      st.textContent = 'button.uxa-nt-btn{all:unset;box-sizing:border-box;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:7px;width:100%;height:36px;margin:0 0 8px;position:sticky;top:0;z-index:2;border:1px solid #1b93d1;border-radius:8px;background:#fff;color:#0b78b8;font:500 12.5px/1 LexendDeca,"Open Sans",Helvetica,Arial,sans-serif;white-space:nowrap}'
-        + 'button.uxa-nt-btn:hover,button.uxa-nt-btn[aria-expanded="true"]{background:#e8f3fa}button.uxa-nt-btn:focus-visible{outline:2px solid #22c1ce;outline-offset:2px}button.uxa-nt-btn svg{width:16px;height:16px;display:block;flex:none}'
+      st.textContent = 'div.uxa-nt-btn{box-sizing:border-box;display:flex;width:100%;height:36px;margin:0 0 8px;position:sticky;top:0;z-index:2;border:1px solid #1b93d1;border-radius:8px;background:#fff;overflow:hidden}'
+        + 'div.uxa-nt-btn button{all:unset;box-sizing:border-box;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:7px;height:100%;color:#0b78b8;font:500 12.5px/1 LexendDeca,"Open Sans",Helvetica,Arial,sans-serif;white-space:nowrap}'
+        + 'div.uxa-nt-btn .go{flex:1 1 0;min-width:0}div.uxa-nt-btn .pk{flex:none;width:36px;border-left:1px solid #1b93d1}'
+        + 'div.uxa-nt-btn button:hover,div.uxa-nt-btn .pk[aria-expanded="true"]{background:#e8f3fa}div.uxa-nt-btn button:focus-visible{outline:2px solid #22c1ce;outline-offset:-2px}div.uxa-nt-btn svg{width:16px;height:16px;display:block;flex:none}'
         + '#uxa-nt{position:fixed;z-index:99990;box-sizing:border-box;width:400px;max-width:calc(100vw - 16px);background:#fff;border:1px solid #c9c9cd;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.18);padding:10px;font-family:LexendDeca,"Open Sans",Helvetica,Arial,sans-serif;color:#2f2f2f;font-size:12px}'
         + '#uxa-nt .hd{display:flex;align-items:center;gap:8px;margin:0 4px 8px;min-height:20px}#uxa-nt .hd .tt{flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12.5px;color:#55555a}#uxa-nt .hd .tt b{font-weight:600;color:#2f2f2f}'
         + '#uxa-nt .bk{all:unset;cursor:pointer;flex:none;color:#0b78b8;font-size:12px;padding:3px 6px;border-radius:6px}#uxa-nt .bk:hover{background:#dcebf5}#uxa-nt .bk:focus-visible{outline:2px solid #22c1ce}'
@@ -7242,10 +7243,11 @@
     for (const l of lists) {
       const prev = l.previousElementSibling;
       if (prev && prev.classList.contains('uxa-nt-btn')) continue;
-      const b = document.createElement('button'); b.type = 'button'; b.className = 'uxa-nt-btn';
-      b.title = 'Start a new timer on a project or task'; b.setAttribute('aria-haspopup', 'dialog'); b.setAttribute('aria-expanded', 'false');
-      b.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13.5" r="7.5"/><path d="M12 9.5v4l2.5 2"/><path d="M9.5 2.5h5"/></svg><span>Start new timer</span>';
-      b.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); ntOpen(b); });
+      const b = document.createElement('div'); b.className = 'uxa-nt-btn';
+      b.innerHTML = '<button type="button" class="go" title="Start a blank timer now"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13.5" r="7.5"/><path d="M12 9.5v4l2.5 2"/><path d="M9.5 2.5h5"/></svg><span>Start new timer</span></button>'
+        + '<button type="button" class="pk" title="Start a timer on a project or task" aria-label="Start a timer on a project or task" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>';
+      b.querySelector('.go').addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); ntStart({}, ''); });
+      const pk = b.querySelector('.pk'); pk.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); ntOpen(pk); });
       l.before(b);
     }
     if (!nt.bound) {
