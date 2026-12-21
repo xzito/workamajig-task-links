@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.142.0';
+  const VERSION = '0.143.0';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -7587,7 +7587,7 @@
       '.uxa-th-st{display:inline-flex;align-items:center;gap:5px;margin-left:10px;padding:1px 9px;border-radius:10px;background:#f1f1f3;color:#444;font-size:11px;font-weight:400;white-space:nowrap;vertical-align:2px}' +
       '.uxa-th-st i{width:7px;height:7px;border-radius:50%;display:inline-block}' +
       '.uxa-th-sub{font-size:12px;padding-top:4px}' +
-      '.uxa-th-box .uxa-th-sep{color:#bbb;margin:0 7px}.uxa-th-box a[data-go="convs"],.uxa-th-box a[data-go="root"]{white-space:nowrap}';
+      '.uxa-th-box .uxa-th-sep{color:#bbb;margin:0 7px}.uxa-th-box a[data-go="convs"],.uxa-th-box a[data-go="root"],.uxa-th-box a[data-go="copy"]{white-space:nowrap}';
     document.head.appendChild(st);
   }
   function tlClick(e) {
@@ -7595,7 +7595,8 @@
     if (!a || !plainClick(e)) return;
     e.preventDefault(); e.stopPropagation();
     const d = a.dataset;
-    if (d.go === 'asg') openApp('projects.production.assignment', Number(d.k));
+    if (d.go === 'copy') copy(a.href, 'conversation link');
+    else if (d.go === 'asg') openApp('projects.production.assignment', Number(d.k));
     else if (d.go === 'task') { try { sessionStorage.setItem(SS_KEY, String(d.tk)); } catch (err) {} openApp('projects.schedule.edit2', Number(d.k)); }
     else if (d.go === 'convs') openApp('projects.diary.dash', Number(d.k));
     else if (d.go === 'root') openApp(TL_AID, Number(d.k));
@@ -7642,6 +7643,7 @@
     pcell.appendChild(link({ go: 'proj', k: info.pk, href: BASE + '?aid=dashboards.project.dash&k=' + info.pk, tip: 'Open the project' }, (nb && nb.textContent.trim()) || info.proj || 'Project'));
     pcell.append(sep(), link({ go: 'convs', k: info.pk, href: BASE + '?aid=projects.diary.dash&k=' + info.pk, tip: 'All conversations on this project' }, 'Project conversations'));
     if (info.root && info.root !== key) pcell.append(sep(), link({ go: 'root', k: info.root, href: urls.thread(info.root), tip: 'Open the thread from its first post' }, 'Full thread'));
+    pcell.append(sep(), link({ go: 'copy', k: key, href: urls.thread(key), tip: 'Copy a link to this conversation' }, 'Copy link'));
     box.append(el('span', 'uxa-th-l', 'Project'), pcell);
     return box;
   }
