@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.140.0';
+  const VERSION = '0.141.0';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -7006,7 +7006,7 @@
         return { k: String(p.ProjectKey), n, nm, c, s: (n + ' ' + nm + ' ' + c + ' ' + String(p.CustomerFullName || '')).toLowerCase() };
       }).sort((x, y) => x.n.localeCompare(y.n));
       gp.at = Date.now();
-    }).catch(() => { gp.err = 'Workamajig could not load the projects. Try again.'; }).then(() => { gp.busy = false; gpRender(); });
+    }).catch(() => { gp.err = 'Workamajig could not load the projects. Try again.'; }).then(() => { gp.busy = false; gpRender(); ntRender(); });
   }
   function gpClose() { const p = document.getElementById('uxa-gp'); if (p) p.remove(); const b = document.querySelector('.uxa-gp-top'); if (b) b.setAttribute('aria-expanded', 'false'); }
   function gpOpen() {
@@ -7108,6 +7108,149 @@
     if (top && /^(dashboards\.project\.dash|projects\.schedule\.edit2)$/.test(top.dataset.aid || '')) {
       const m = /[?&]k=(\d+)/.exec(location.search), a = /[?&]aid=([\w.]+)/.exec(location.search);
       if (m && a && a[1] === top.dataset.aid) gpTouch(m[1]);
+    }
+  }
+
+  // ---------- My Time: "Start new timer" above the timer list ----------
+  // A button pinned above My Time's timer list. It opens a picker: choose a project (the same list and search as Go
+  // to project, recent first), then one of its open tasks (yours first) or "project only". "Blank timer" starts one
+  // with nothing set, as Workamajig's own does. The timer is created by Workamajig's own TimesheetTimer.newTimer, so
+  // it appears in the list exactly like a native one. Only budget tasks that are not summary rows and not complete
+  // are offered, the same rule as "Start timer" on the board. Gated via newTimerOn() (sync -> ON('time.newtimer')).
+  function newTimerOn() { return true; }
+  const nt = { step: 'p', q: '', k: 0, shown: [], pj: null, tasks: null, err: '', bound: false, seq: 0 };
+  function ntClose() { const p = document.getElementById('uxa-nt'); if (p) p.remove(); document.querySelectorAll('.uxa-nt-btn').forEach(b => b.setAttribute('aria-expanded', 'false')); }
+  function ntOpen(b) {
+    if (document.getElementById('uxa-nt')) { ntClose(); return; }
+    const p = document.createElement('div'); p.id = 'uxa-nt';
+    p.innerHTML = '<div class="hd"></div><input type="text" class="q" aria-label="Search" autocomplete="off" spellcheck="false"><div class="ls"></div><div class="ft"><span>↑ ↓ to move · Enter to pick · Esc to close</span><span class="ct"></span></div>';
+    document.body.appendChild(p);
+    const r = b.getBoundingClientRect();
+    p.style.top = Math.min(r.bottom + 6, window.innerHeight - 220) + 'px';
+    p.style.right = Math.max(8, window.innerWidth - r.right) + 'px';
+    b.setAttribute('aria-expanded', 'true');
+    nt.step = 'p'; nt.q = ''; nt.k = 0; nt.pj = null; nt.tasks = null; nt.err = '';
+    const q = p.querySelector('.q');
+    q.addEventListener('input', () => { nt.q = q.value; nt.k = 0; ntRender(); });
+    q.addEventListener('keydown', e => {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); nt.k = Math.max(0, Math.min(nt.shown.length - 1, nt.k + (e.key === 'ArrowDown' ? 1 : -1))); ntRender(); const x = p.querySelector('.r.k'); if (x && x.scrollIntoView) x.scrollIntoView({ block: 'nearest' }); }
+      else if (e.key === 'Enter') { e.preventDefault(); const x = nt.shown[nt.k]; if (x) ntPick(x); }
+      else if (e.key === 'Backspace' && !q.value && nt.step === 't') { e.preventDefault(); ntBack(); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); ntClose(); b.focus(); }
+    });
+    p.addEventListener('click', e => {
+      if (e.target.closest('.bk')) { e.preventDefault(); ntBack(); return; }
+      const el = e.target.closest('.r[data-i]'); if (!el) return;
+      e.preventDefault(); const x = nt.shown[Number(el.dataset.i)]; if (x) ntPick(x);
+    });
+    if (!gp.rows || Date.now() - gp.at > GP_TTL) gpLoad();
+    ntRender();
+    q.focus();
+  }
+  function ntBack() { nt.step = 'p'; nt.q = ''; nt.k = 0; nt.pj = null; nt.tasks = null; nt.err = ''; nt.seq++; ntRender(); const q = document.querySelector('#uxa-nt .q'); if (q) { q.value = ''; q.focus(); } }
+  function ntStart(obj, what) {
+    const T = window.TimesheetTimer;
+    ntClose();
+    if (!T || typeof T.newTimer !== 'function') { toast('Timers are not available here'); return; }
+    try { T.newTimer(obj); if (obj.ProjectKey) gpTouch(obj.ProjectKey); timerMap = null; toast('Timer started' + (what ? ' on ' + what : '')); }
+    catch (e) { toast('Could not start the timer: ' + (e && e.message || e)); }
+  }
+  function ntPick(x) {
+    if (x.kind === 'blank') { ntStart({}, ''); return; }
+    if (x.kind === 'proj') {
+      nt.step = 't'; nt.pj = x.x; nt.q = ''; nt.k = 0; nt.tasks = null; nt.err = '';
+      const q = document.querySelector('#uxa-nt .q'); if (q) { q.value = ''; q.focus(); }
+      const seq = ++nt.seq, pk = x.x.k;
+      getSchedule(pk).then(s => {
+        if (seq !== nt.seq) return;
+        const d = s.raw || {}, me = Number(window.System && System.user && System.user.userKey) || 0, mine = new Map();
+        for (const tu of d.projectTaskUserData || []) if (me && Number(tu.UserKey) === me && !mine.has(tu.TaskKey)) mine.set(tu.TaskKey, tu.TaskUserKey);
+        nt.tasks = (d.tasks || []).filter(t => timerEligible(t) && !(+t.PercComp >= 100) && !t.ActComplete).map(t => {
+          const id = String(t.TaskID || '').trim(), nm = String(t.TaskName || '').trim();
+          return { tk: t.TaskKey, tuk: mine.get(t.TaskKey) || 0, mine: mine.has(t.TaskKey), id, nm, s: (id + ' ' + nm).toLowerCase() };
+        });
+      }).catch(() => { if (seq === nt.seq) nt.err = 'Workamajig could not load this project\'s tasks. You can still start a timer on the project only.'; }).then(() => { if (seq === nt.seq) ntRender(); });
+      ntRender(); return;
+    }
+    const pj = nt.pj; if (!pj) return;
+    if (x.kind === 'ponly') { ntStart({ ProjectKey: Number(pj.k) }, pj.n); return; }
+    if (x.kind === 'task') ntStart({ ProjectKey: Number(pj.k), TaskKey: Number(x.x.tk), TaskUserKey: Number(x.x.tuk) || 0 }, (x.x.id ? x.x.id + ' ' : '') + x.x.nm);
+  }
+  function ntRender() {
+    const p = document.getElementById('uxa-nt'); if (!p) return;
+    const hd = p.querySelector('.hd'), ls = p.querySelector('.ls'), ct = p.querySelector('.ct'), q = p.querySelector('.q');
+    const words = nt.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const sh = []; let html = '';
+    const add = (o, inner, cls) => { const i = sh.push(o) - 1; html += `<div class="r${cls ? ' ' + cls : ''}" data-i="${i}">${inner}</div>`; };
+    if (nt.step === 'p') {
+      hd.innerHTML = '<span class="tt">Start a timer on…</span>';
+      q.placeholder = 'Project number, name or client';
+      const prow = x => add({ kind: 'proj', x }, `<span class="n"><b>${esc(x.n)}</b> ${esc(x.nm)}</span><span class="c">${esc(x.c)}</span>`);
+      if (!words.length) add({ kind: 'blank' }, '<span class="n">Blank timer</span><span class="c">No project yet. Set it later from the timer.</span>', 'alt');
+      if (!gp.rows) { html += '<div class="msg">' + esc(gp.err || 'Loading projects…') + '</div>'; ct.textContent = ''; }
+      else if (!words.length) {
+        const by = new Map(gp.rows.map(x => [x.k, x])), rec = gpRecent().map(k => by.get(k)).filter(Boolean), rs = new Set(rec.map(x => x.k));
+        if (rec.length) { html += '<div class="cap">Recent</div>'; rec.forEach(prow); }
+        html += '<div class="cap">Active projects</div>'; gp.rows.filter(x => !rs.has(x.k)).slice(0, GP_MAX).forEach(prow);
+        ct.textContent = gp.rows.length + (gp.rows.length === 1 ? ' project' : ' projects');
+      } else {
+        const hit = gp.rows.filter(x => words.every(w => x.s.indexOf(w) >= 0));
+        const inNum = x => words.every(w => x.n.toLowerCase().indexOf(w) >= 0) ? 0 : 1;
+        hit.map((x, i) => ({ x, i })).sort((a, b) => inNum(a.x) - inNum(b.x) || a.i - b.i).slice(0, GP_MAX).forEach(o => prow(o.x));
+        if (!hit.length) html += '<div class="msg">No active project matches.</div>';
+        ct.textContent = hit.length > GP_MAX ? GP_MAX + ' of ' + hit.length + ' shown' : hit.length + (hit.length === 1 ? ' project' : ' projects');
+      }
+    } else {
+      const pj = nt.pj;
+      hd.innerHTML = `<button type="button" class="bk" title="Back to projects">‹ Projects</button><span class="tt"><b>${esc(pj.n)}</b> ${esc(pj.nm)}</span>`;
+      q.placeholder = 'Task';
+      const trow = x => add({ kind: 'task', x }, `<span class="n">${x.id ? '<b>' + esc(x.id) + '</b> ' : ''}${esc(x.nm)}</span>`);
+      if (!words.length) add({ kind: 'ponly' }, '<span class="n">Project only</span><span class="c">No task. Pick one later from the timer.</span>', 'alt');
+      if (!nt.tasks) { html += '<div class="msg">' + esc(nt.err || 'Loading tasks…') + '</div>'; ct.textContent = ''; }
+      else {
+        const hit = nt.tasks.filter(x => words.every(w => x.s.indexOf(w) >= 0)), a = hit.filter(x => x.mine), o = hit.filter(x => !x.mine);
+        if (a.length) { html += '<div class="cap">Assigned to you</div>'; a.forEach(trow); }
+        if (o.length) { html += '<div class="cap">' + (a.length ? 'Other open tasks' : 'Open tasks') + '</div>'; o.forEach(trow); }
+        if (!hit.length) html += '<div class="msg">' + (nt.tasks.length ? 'No open task matches.' : 'This project has no open task that takes time.') + '</div>';
+        ct.textContent = hit.length + (hit.length === 1 ? ' task' : ' tasks');
+      }
+    }
+    nt.shown = sh;
+    if (nt.k >= sh.length) nt.k = Math.max(0, sh.length - 1);
+    ls.innerHTML = html;
+    const kr = ls.querySelector('.r[data-i="' + nt.k + '"]'); if (kr) kr.classList.add('k');
+  }
+  function newTimerTick() {
+    const lists = [...document.querySelectorAll('listview[id^="lstTimers"]')].filter(l => l.offsetParent && l.parentElement);
+    const on = newTimerOn();
+    document.querySelectorAll('.uxa-nt-btn').forEach(b => { if (!on || !b.nextElementSibling || !/^lstTimers/.test(b.nextElementSibling.id || '')) b.remove(); });
+    if (!on || !lists.length) { if (!on || !document.querySelector('.uxa-nt-btn')) ntClose(); return; }
+    if (!document.getElementById('uxa-nt-style')) {
+      const st = document.createElement('style'); st.id = 'uxa-nt-style';
+      st.textContent = 'button.uxa-nt-btn{all:unset;box-sizing:border-box;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:7px;width:100%;height:36px;margin:0 0 8px;position:sticky;top:0;z-index:2;border:1px solid #1b93d1;border-radius:8px;background:#fff;color:#0b78b8;font:500 12.5px/1 LexendDeca,"Open Sans",Helvetica,Arial,sans-serif;white-space:nowrap}'
+        + 'button.uxa-nt-btn:hover,button.uxa-nt-btn[aria-expanded="true"]{background:#e8f3fa}button.uxa-nt-btn:focus-visible{outline:2px solid #22c1ce;outline-offset:2px}button.uxa-nt-btn svg{width:16px;height:16px;display:block;flex:none}'
+        + '#uxa-nt{position:fixed;z-index:99990;box-sizing:border-box;width:400px;max-width:calc(100vw - 16px);background:#fff;border:1px solid #c9c9cd;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.18);padding:10px;font-family:LexendDeca,"Open Sans",Helvetica,Arial,sans-serif;color:#2f2f2f;font-size:12px}'
+        + '#uxa-nt .hd{display:flex;align-items:center;gap:8px;margin:0 4px 8px;min-height:20px}#uxa-nt .hd .tt{flex:1 1 0;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12.5px;color:#55555a}#uxa-nt .hd .tt b{font-weight:600;color:#2f2f2f}'
+        + '#uxa-nt .bk{all:unset;cursor:pointer;flex:none;color:#0b78b8;font-size:12px;padding:3px 6px;border-radius:6px}#uxa-nt .bk:hover{background:#dcebf5}#uxa-nt .bk:focus-visible{outline:2px solid #22c1ce}'
+        + '#uxa-nt .q{box-sizing:border-box;width:100%;height:36px;padding:0 11px;border:1px solid #c9c9cd;border-radius:8px;font:inherit;font-size:13px;color:#2f2f2f;background:#fff;outline:none}#uxa-nt .q:focus{border-color:#1b93d1;box-shadow:0 0 0 3px rgba(27,147,209,.18)}'
+        + '#uxa-nt .ls{max-height:min(52vh,420px);overflow:auto;margin-top:6px}#uxa-nt .cap{margin:8px 6px 3px;font-size:10px;text-transform:uppercase;letter-spacing:.04em;color:#77777c}'
+        + '#uxa-nt .r{border-radius:8px;padding:6px 8px;cursor:pointer}#uxa-nt .r:hover,#uxa-nt .r.k{background:#f0f0f2}#uxa-nt .r.alt .n{color:#0b78b8;font-weight:500}'
+        + '#uxa-nt .r .n,#uxa-nt .r .c{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#uxa-nt .r .n{font-size:12.5px}#uxa-nt .r .n b{font-weight:600}#uxa-nt .r .c{font-size:11px;color:#77777c;margin-top:2px}'
+        + '#uxa-nt .msg{padding:16px 8px;color:#77777c}#uxa-nt .ft{display:flex;justify-content:space-between;gap:10px;margin:8px 6px 0;font-size:10px;color:#8a8a8f}';
+      (document.head || document.documentElement).appendChild(st);
+    }
+    for (const l of lists) {
+      const prev = l.previousElementSibling;
+      if (prev && prev.classList.contains('uxa-nt-btn')) continue;
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'uxa-nt-btn';
+      b.title = 'Start a new timer on a project or task'; b.setAttribute('aria-haspopup', 'dialog'); b.setAttribute('aria-expanded', 'false');
+      b.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13.5" r="7.5"/><path d="M12 9.5v4l2.5 2"/><path d="M9.5 2.5h5"/></svg><span>Start new timer</span>';
+      b.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); ntOpen(b); });
+      l.before(b);
+    }
+    if (!nt.bound) {
+      nt.bound = true;
+      document.addEventListener('mousedown', e => { const p = document.getElementById('uxa-nt'); if (p && !p.contains(e.target) && !(e.target.closest && e.target.closest('.uxa-nt-btn'))) ntClose(); }, true);
     }
   }
 
@@ -7593,6 +7736,7 @@
     mailTaskTick();
     monthlyChipTick();
     gotoProjectTick();
+    newTimerTick();
   }
   function start() {
     if (window.__uxaT) return; // another instance is already handling this page; don't double-run
