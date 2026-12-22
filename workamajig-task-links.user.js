@@ -21,7 +21,7 @@
   // string the native schedule screen uses for getSchedule (captured live), so our reads are indistinguishable from a
   // normal schedule refresh in those logs rather than announcing a third-party tool.
   const SCHED_APP = 'scheduleEdit getSchedule';
-  const VERSION = '0.143.0';
+  const VERSION = '0.144.0';
   // Presence marker (neutral, no brand) so a second injected copy stands down. Not a product tell in Workamajig's DOM.
   window.__uxaV = VERSION;
 
@@ -7500,6 +7500,50 @@
     mailBusy = false;
   }
 
+  // ---------- Task links from the Xzito Dashboard: open that person's assignment ----------
+  // Workamajig's API never gives out the numeric assignment key, so the dashboard links to
+  //   ?aid=projects.schedule.edit2&k=<ProjectKey>#taskid=<task ID>&user=<email or name>&name=<task name>
+  // and we look the assignment up in that project's schedule and open it on top (Back returns to the schedule).
+  // No match: stay on the schedule, on the task when it exists. The app drops the hash before a late-loading copy of
+  // this script runs, so it is read from the page's navigation entry, which keeps the address as it was opened.
+  // Read-only. Gated via dashTaskLinksOn() (sync rewrites it to ON('links.deeplink')).
+  function dashTaskLinksOn() { return true; }
+  function dashTaskParse(url) {
+    let u; try { u = new URL(url); } catch (e) { return null; }
+    const h = new URLSearchParams(u.hash.slice(1)), pk = Number(u.searchParams.get('k'));
+    if (u.searchParams.get('aid') !== 'projects.schedule.edit2' || !(pk > 0) || !h.get('taskid')) return null;
+    return { pk, id: h.get('taskid'), user: h.get('user') || '', name: h.get('name') || '' };
+  }
+  function dashTaskPick(d, req) {
+    const norm = v => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().toLowerCase();
+    const name = norm(req.name), who = norm(req.user);
+    // The API sends task IDs as numbers, so 33.10 arrives as 33.1: the name decides between them.
+    const sameId = t => norm(t.TaskID) === norm(req.id) || (/^\d+\.\d+$/.test(norm(t.TaskID)) && Number(t.TaskID) === Number(req.id));
+    const ids = (d.tasks || []).filter(sameId);
+    const task = (name && ids.find(t => norm(t.TaskName) === name)) || ids.find(t => norm(t.TaskID) === norm(req.id)) || ids[0];
+    if (!task) return { tk: 0, tuk: 0 };
+    const slots = (d.projectTaskUserData || []).filter(s => s.TaskKey === task.TaskKey);
+    const keys = new Set((d.users || []).filter(u => who && (norm(u.Email) === who || norm(u.UserName) === who)).map(u => Number(u.UserKey)));
+    // Only the person asked for; without a person, only when there is just one assignment to choose from.
+    const slot = who ? slots.find(s => keys.has(Number(s.UserKey)) || norm(s.UserName) === who) : (slots.length === 1 ? slots[0] : null);
+    return { tk: task.TaskKey, tuk: slot ? Number(slot.TaskUserKey) || 0 : 0 };
+  }
+  let dashTask = (() => {
+    try { const n = performance.getEntriesByType('navigation')[0]; return n && n.type === 'navigate' ? dashTaskParse(n.name) : null; } catch (e) { return null; }
+  })();
+  async function dashTaskTick() {
+    if (!dashTask || !dashTaskLinksOn() || !(window.System && System.user && System.user.rt) || !document.querySelector('page.open')) return;
+    const req = dashTask; dashTask = null;
+    if (aid() !== 'projects.schedule.edit2' || Number(qs().get('k')) !== req.pk) return;
+    try {
+      const r = dashTaskPick((await getSchedule(req.pk)).raw, req);
+      if (aid() !== 'projects.schedule.edit2' || Number(qs().get('k')) !== req.pk) return; // moved on meanwhile
+      if (r.tuk) openApp(ASSIGN_AID, r.tuk);
+      else if (r.tk) { try { sessionStorage.setItem(SS_KEY, String(r.tk)); } catch (e) {} handlePendingTask(); }
+      else toast('Task ' + req.id + ' is not in this schedule any more.');
+    } catch (e) { toast('Could not open the assignment: ' + ((e && e.message) || e)); }
+  }
+
   // ---------- Page headers: stop a long subtitle from cropping the title ----------
   // Workamajig gives every page header a fixed 90px row. When the subtitle under the title wraps to a second line, the
   // title (h1) is squeezed and its top gets cut off. Where we see a clipped title we let that header grow instead.
@@ -7738,6 +7782,7 @@
     weekStripTick();
     timeBlocksTick();
     mailTaskTick();
+    dashTaskTick();
     monthlyChipTick();
     gotoProjectTick();
     newTimerTick();

@@ -78,6 +78,8 @@ On an assignment page (`projects.production.assignment`) the script also:
 - It never modifies the grid's own DOM (doing so makes the grid re-render in a loop); the button and menu are fixed-position overlays.
 - Workamajig rewrites the URL on load and drops the `#task=` hash, so the script runs at `document-start`, stashes the hash in `sessionStorage`, and applies it once the grid renders.
 
+- **Links from the Xzito Dashboard** (v0.144): `?aid=projects.schedule.edit2&k=<ProjectKey>#taskid=<task ID>&user=<email or name>&name=<task name>` opens that person's assignment (Workamajig's API gives out no numeric assignment keys, so the script looks it up in the schedule). Without the script, or when nothing matches, the link stays on the project schedule.
+
 ## Install – recommended (auto-updating, no re-paste)
 Uses the free Chrome extension **User JavaScript and CSS** plus the small `loader.js` in this repo. On every page load the loader fetches the current script straight from this repo on GitHub (raw content, 5-minute cache), so anything pushed to `main` reaches everyone within minutes with nothing to do. If GitHub is unreachable it falls back to the jsDelivr CDN copy.
 
